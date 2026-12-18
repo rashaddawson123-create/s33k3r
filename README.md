@@ -154,6 +154,32 @@ window's start price and the bot is using its own estimate, every strategy needs
 API for the upcoming Strategies page: `GET/POST /api/strategies`, `POST/DELETE /api/strategies/<id>`,
 `GET /api/scans`.
 
+## S33K3R v2: spot BTC/USD confluence check (paper trading)
+
+A separate module (`s33k3r/spot/`) for spot BTC/USD day trades. It doesn't touch the Kalshi bot; it reuses the
+candle and indicator code. It only approves a setup when all four pillars pass, and defaults to **NO TRADE**.
+
+```bash
+python -m s33k3r.spot account --balance 1000 --risk-pct 1.0 --daily-loss-pct 2.0   # once
+python -m s33k3r.spot check --news-clear     # live verdict card (drop --news-clear until you've checked the calendar)
+python -m s33k3r.spot check --sim            # offline demo on simulated candles
+python -m s33k3r.spot result --direction long --score 4 --r -1 --rule-followed y --emotion 2 --lesson "..."
+python -m s33k3r.spot status                 # equity, today's P&L, losing streak, lock
+```
+
+| Pillar | Exact rule |
+|---|---|
+| 1. HTF trend | 1H swing structure is higher highs + higher lows (or lower + lower), 4H structure isn't against it, price on the right side of the 1H 50 EMA or 4H 200 EMA |
+| 2. Key location | price within ½ × 15m ATR of a level on the right side: prior UTC day high/low, today's VWAP, 15m / 1H / 4H swing shelf |
+| 3. Momentum | closed 5m candle breaks the last 5m swing, or a 1.5× volume candle in the trade's direction; RSI(14) not above 75 (longs) / below 25 (shorts) |
+| 4. R:R & execution | stop = structure − ½ × 15m ATR, at least 1 ATR away; reward to the first major level (prior day high/low, VWAP, 1H / 4H swing) ≥ 2R; exchanges within 0.10%; data fresh; `--news-clear` given |
+
+Risk rules: 0.5–1.0% risk per trade, sized from the stop and capped at the account value (spot, no leverage, so
+tight stops on a small account risk less than 1%); session locks at the daily loss limit (2–3%) or after 2 losses
+in a row, until the next local day; stops can only be tightened (`risk.check_stop_move`). Outcomes go to
+`data/spot/journal.csv` (date/time, direction, score, rule followed, R, P&L, emotional state 1–5, lesson).
+Candles come from Coinbase (5m, 15m, 1H; 4H rolled up from 1H) and spot from Coinbase, Kraken, Bitstamp and Gemini.
+
 ## Run it 24/7, retrain weekly
 
 ```bash
