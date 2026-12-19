@@ -59,8 +59,31 @@ def run_check(d: dict | None, news_clear: bool, now: float | None = None) -> dic
     # nearest levels only, so the chart stays readable
     near = sorted(lvls, key=lambda x: abs(x[0] - (v.price or 0)))[:8] if v.price else []
     return {"verdict": verdict_json(v), "candles": _bars(d["m15"][-CHART_BARS:]),
-            "levels": [{"price": p, "name": n, "major": n in P.MAJOR_LEVELS} for p, n in near],
+            "levels": [{"price": p, "name": n, "major": n in P.MAJOR_LEVELS, "side": "above" if p > v.price else "below",
+                        "role": _role(n, p, v.price)} for p, n in near],
             "checked_at": now}
+
+
+CACHE_SECONDS = 60        # reuse a live candle set this long, so repeated Run checks don't hammer the exchanges
+_cache: dict = {"t": 0.0, "d": None}
+
+
+async def _live() -> dict:
+    now = time.time()
+    if _cache["d"] is not None and now - _cache["t"] < CACHE_SECONDS:
+        return {**_cache["d"], "cached": True}
+    d = await data.fetch_all()
+    _cache.update(t=now, d=d)
+    return d
+
+
+def _role(name: str, price: float, spot: float) -> str:
+    """A swing low above price has been broken and now acts as resistance (and a high below price as support)."""
+    if "low" in name and price > spot:
+        return "broken, now resistance"
+    if "high" in name and price < spot:
+        return "broken, now support"
+    return ""
 
 
 def create_app(sim: bool = False) -> FastAPI:
@@ -82,14 +105,13 @@ def create_app(sim: bool = False) -> FastAPI:
             out = run_check(None, news_clear)
         else:
             try:
-                d = data.simulated() if sim else await data.fetch_all()
-            except Exception as e:  # network, 4xx/5xx from Coinbase
-                raise HTTPException(503, f"Couldn't load live candles ({type(e).__name__}: {e}). "
-                                         "Try again, or switch to Sim.")
-            if not d["m5"]:
-                raise HTTPException(503, "No candles came back from Coinbase. Try again, or switch to Sim.")
+                d = data.simulated() if sim else await _live()
+            except Exception as e:  # every exchange failed after retries
+                raise HTTPException(503, f"Couldn't load live candles from any exchange ({e}). "
+                                         "Try again in a minute, or switch to Sim.")
             out = run_check(d, news_clear)
-        return {**out, "sim": sim, "account": account_json()}
+        return {**out, "sim": sim, "source": "Simulated" if sim else d.get("source", "Coinbase"),
+                "cached": bool(not sim and d.get("cached")), "account": account_json()}
 
     @app.get("/api/account")
     def account():

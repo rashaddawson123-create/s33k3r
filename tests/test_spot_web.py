@@ -54,6 +54,7 @@ def test_live_failure_is_a_clear_503(client, monkeypatch):
     async def boom():
         raise RuntimeError("503 from Coinbase")
     monkeypatch.setattr(web.data, "fetch_all", boom)
+    monkeypatch.setitem(web._cache, "d", None)
     r = client.get("/api/check?sim=false")
     assert r.status_code == 503 and "Sim" in r.json()["detail"]
 
@@ -63,3 +64,90 @@ def test_cli_serve_is_wired(monkeypatch):
     monkeypatch.setattr(web, "serve", lambda host, port, sim: got.update(host=host, port=port, sim=sim))
     assert main(["serve", "--port", "8123", "--sim"]) == 0
     assert got == {"host": "127.0.0.1", "port": 8123, "sim": True}
+
+
+# ------------------------------------------------------------ live data: retries and fallback
+import asyncio  # noqa: E402
+import time  # noqa: E402
+
+import httpx  # noqa: E402
+
+from s33k3r.spot import data  # noqa: E402
+
+
+def _kraken_rows(minutes, n=720):
+    t0 = int(time.time()) // (minutes * 60) * (minutes * 60) - (n - 1) * minutes * 60
+    return [[t0 + i * minutes * 60, "60000", "60100", "59900", "60050", "60010", "1.5", 10] for i in range(n)]
+
+
+def _transport(coinbase_status=503, kraken_ok=True, calls=None):
+    def handler(req: httpx.Request):
+        host = req.url.host
+        if calls is not None:
+            calls.append(host)
+        if "coinbase" in host and "candles" in req.url.path:
+            return httpx.Response(coinbase_status, json={"message": "unavailable"})
+        if "kraken" in host and "OHLC" in req.url.path:
+            if not kraken_ok:
+                return httpx.Response(502)
+            m = int(req.url.params["interval"])
+            return httpx.Response(200, json={"error": [], "result": {"XXBTZUSD": _kraken_rows(m), "last": 0}})
+        if "bitstamp" in host and "ohlc" in req.url.path:
+            return httpx.Response(503)
+        return httpx.Response(404)   # spot quotes: missing exchanges are skipped
+    return httpx.MockTransport(handler)
+
+
+async def _fetch(transport):
+    async with httpx.AsyncClient(transport=transport) as http:
+        return await data.fetch_all(http)
+
+
+def test_coinbase_503_retries_then_falls_back_to_kraken(monkeypatch):
+    monkeypatch.setattr(data, "BACKOFF", 0)
+    calls = []
+    d = asyncio.run(_fetch(_transport(calls=calls)))
+    assert d["source"] == "Kraken"
+    assert calls.count("api.exchange.coinbase.com") >= data.RETRIES   # retried before giving up
+    assert len(d["m5"]) == 720 and len(d["h4"]) == 720 and d["m5"][0]["c"] == 60050.0
+
+
+def test_every_source_failing_names_each_one(monkeypatch):
+    monkeypatch.setattr(data, "BACKOFF", 0)
+    with pytest.raises(data.CandleError) as e:
+        asyncio.run(_fetch(_transport(kraken_ok=False)))
+    assert "Coinbase: HTTP 503" in str(e.value) and "Kraken" in str(e.value) and "Bitstamp" in str(e.value)
+
+
+def test_transient_503_recovers_on_retry(monkeypatch):
+    monkeypatch.setattr(data, "BACKOFF", 0)
+    n = {"x": 0}
+
+    def handler(req):
+        n["x"] += 1
+        return httpx.Response(503) if n["x"] == 1 else httpx.Response(200, json=[[1, 1, 2, 1, 2, 3]])
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await data._get(http, "https://api.exchange.coinbase.com/x", {})
+    assert asyncio.run(go()).status_code == 200 and n["x"] == 2
+
+
+def test_live_check_reports_source_and_caches(client, monkeypatch):
+    sim = data.simulated()
+    n = {"x": 0}
+
+    async def fake():
+        n["x"] += 1
+        return {**sim, "source": "Kraken"}
+    monkeypatch.setattr(web.data, "fetch_all", fake)
+    monkeypatch.setitem(web._cache, "d", None)
+    a = client.get("/api/check?sim=false").json()
+    b = client.get("/api/check?sim=false").json()
+    assert a["source"] == "Kraken" and not a["cached"] and b["cached"] and n["x"] == 1
+
+
+def test_level_roles_mark_broken_levels():
+    assert web._role("1H swing low", 101, 100) == "broken, now resistance"
+    assert web._role("1H swing high", 99, 100) == "broken, now support"
+    assert web._role("1H swing low", 99, 100) == "" and web._role("VWAP", 101, 100) == ""

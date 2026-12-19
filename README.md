@@ -185,7 +185,7 @@ Risk rules: 0.5–1.0% risk per trade, sized from the stop and capped at the acc
 tight stops on a small account risk less than 1%); session locks at the daily loss limit (2–3%) or after 2 losses
 in a row, until the next local day; stops can only be tightened (`risk.check_stop_move`). Outcomes go to
 `data/spot/journal.csv` (date/time, direction, score, rule followed, R, P&L, emotional state 1–5, lesson).
-Candles come from Coinbase (5m, 15m, 1H; 4H rolled up from 1H) and spot from Coinbase, Kraken, Bitstamp and Gemini.
+Candles come from Coinbase (5m, 15m, 1H; 4H rolled up from 1H); each request retries 3 times with backoff on 429/5xx, and if Coinbase still fails the candles come from Kraken, then Bitstamp. Spot quotes come from Coinbase, Kraken, Bitstamp and Gemini. The dashboard reuses a live candle set for 60 seconds and shows which exchange it came from.
 
 ## Run it 24/7, retrain weekly
 
