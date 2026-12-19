@@ -4,6 +4,7 @@
     python -m s33k3r.spot result --direction long --score 4 --r -1 --rule-followed y --emotion 2 --lesson "..."
     python -m s33k3r.spot status
     python -m s33k3r.spot account --balance 1000 --risk-pct 1.0 --daily-loss-pct 2.0
+    python -m s33k3r.spot serve [--port 8000] [--sim]      # web dashboard on http://127.0.0.1:8000
 """
 from __future__ import annotations
 
@@ -72,6 +73,12 @@ def _account(a) -> int:
     return 0
 
 
+def _serve(a) -> int:
+    from .web import serve
+    serve(a.host, a.port, a.sim)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m s33k3r.spot", description="S33K3R v2 spot BTC/USD confluence check")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -91,9 +98,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--balance", type=float)
     s.add_argument("--risk-pct", type=float)
     s.add_argument("--daily-loss-pct", type=float)
+    w = sub.add_parser("serve", help="open the web dashboard (http://127.0.0.1:8000)")
+    w.add_argument("--port", type=int, default=8000)
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--sim", action="store_true", help="start on simulated candles (offline demo)")
     a = ap.parse_args(argv)
     try:
-        return {"check": _check, "result": _result, "status": _status, "account": _account}[a.cmd](a)
+        return {"check": _check, "result": _result, "status": _status, "account": _account, "serve": _serve}[a.cmd](a)
     except (RiskRuleError, ValueError) as e:
         print(f"Refused: {e}", file=sys.stderr)
         return 2
