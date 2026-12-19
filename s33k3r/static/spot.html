@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S33K3R v2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+/* S33K3R v2 on top of the v1 theme (app.css): same palette, glass cards and type */
+.vhero{display:flex;flex-wrap:wrap;align-items:center;gap:22px 30px}
+.vcall{font:700 44px/1.02 var(--mono);letter-spacing:-1.5px;color:var(--bright)}
+.vcall.long{color:var(--up);text-shadow:0 0 34px var(--up-glow)}
+.vcall.short{color:var(--down);text-shadow:0 0 34px var(--down-glow)}
+.vcall.none{color:var(--amber);text-shadow:0 0 30px rgba(246,197,96,.35)}
+.vcall.locked{color:var(--down)}
+.card.hero.go-long{border-color:var(--up);box-shadow:0 0 0 1px var(--up),0 34px 80px -24px var(--up-glow)}
+.card.hero.go-short{border-color:var(--down);box-shadow:0 0 0 1px var(--down),0 34px 80px -24px var(--down-glow)}
+.card.hero.lock{border-color:var(--down);background:linear-gradient(158deg,rgba(251,113,133,.14),rgba(251,113,133,.03))}
+.score{width:84px;height:84px;font-size:30px;border-radius:20px}
+.score::before{border-radius:20px}
+.score small{font-size:15px;color:var(--text2);margin-left:1px}
+.price b{display:block;font:600 30px var(--mono);color:var(--bright);margin-top:2px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font:600 11px var(--mono);letter-spacing:.08em}
+.badge.live{background:rgba(66,226,155,.13);color:var(--up);box-shadow:inset 0 0 0 1px rgba(66,226,155,.32)}
+.badge.sim{background:rgba(246,197,96,.13);color:var(--amber);box-shadow:inset 0 0 0 1px rgba(246,197,96,.32)}
+.badge.paper{background:var(--glass2);color:var(--text2);box-shadow:inset 0 0 0 1px var(--line)}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.btn.run{background:linear-gradient(var(--accent),var(--accent-deep));color:#fff;border-color:transparent;box-shadow:0 6px 18px -6px var(--accent-glow)}
+.btn.run:disabled{opacity:.6;cursor:wait}
+.check{display:flex;align-items:center;gap:8px;color:var(--text2);font-size:13px;cursor:pointer}
+.check input{accent-color:var(--accent);width:16px;height:16px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.pcard{display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:16px}
+.pcard .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pcard .n{font:600 12px var(--mono);color:var(--text3)}
+.pcard h3{margin:0;font-size:15px;font-weight:600}
+.pcard p{margin:0;color:var(--text2);line-height:1.5;font-size:13px}
+.pcard .if{font-size:12px;color:var(--text3)}.pcard .if b{color:var(--text);font-weight:600}
+.pcard.pass{border-color:rgba(66,226,155,.3)}.pcard.fail{border-color:rgba(251,113,133,.28)}.pcard.skip{opacity:.65}
+.riskgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 22px}
+.riskgrid b{display:block;font:600 22px var(--mono);margin:4px 0 6px}
+.meter{height:8px;border-radius:999px;background:var(--glass2);overflow:hidden}
+.meter i{display:block;height:8px;border-radius:999px;background:var(--accent);transition:width .5s ease}
+.meter.warn i{background:var(--amber)}.meter.bad i{background:var(--down)}
+.pips{display:flex;gap:6px}.pips i{flex:1;height:8px;border-radius:999px;background:var(--glass2)}.pips i.on{background:var(--down)}
+.lockbar{margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(251,113,133,.12);border:1px solid rgba(251,113,133,.35);color:#FFC2CC;font-weight:600}
+#chart{height:400px}
+.levels{display:flex;flex-direction:column}
+.levels .kv{font-size:13px;padding:8px 0}
+.miss{padding:12px 14px;border-radius:12px;background:rgba(251,113,133,.08);border:1px solid rgba(251,113,133,.25);line-height:1.5}
+.valid{padding:12px 14px;border-radius:12px;background:rgba(66,226,155,.07);border:1px solid rgba(66,226,155,.22);line-height:1.5}
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px;width:100%}
+.err{padding:12px 14px;border-radius:12px;background:rgba(246,197,96,.1);border:1px solid rgba(246,197,96,.35);color:#FBE0A6}
+form.log{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;align-items:end}
+form.log label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text3)}
+form.log input,form.log select{min-height:38px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:rgba(10,8,22,.6);color:var(--text);font:13px var(--mono)}
+form.log .wide{grid-column:1/-1}
+.ground{padding:14px 16px;border-radius:12px;background:rgba(246,197,96,.08);border:1px solid rgba(246,197,96,.35);line-height:1.6}
+.ground ol{margin:6px 0 0;padding-left:20px}
+@media (max-width:700px){.vcall{font-size:32px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="11" stroke-width="1.6" opacity=".55"/><circle cx="13" cy="13" r="5.5" stroke-width="1.6"/><path d="M13 2v4M13 20v4M2 13h4M20 13h4" stroke-width="1.6" stroke-linecap="round"/></svg>
+    s33k3r <span class="acc">v2</span>
+  </div>
+  <span class="badge paper">PAPER TRADING</span>
+  <div class="grow"></div>
+  <div class="controls">
+    <label class="check"><input type="checkbox" id="news"> No major macro news in the next hour</label>
+    <div class="seg" role="group" aria-label="Data source">
+      <button type="button" id="srcLive" aria-pressed="true">Live</button>
+      <button type="button" id="srcSim" aria-pressed="false">Sim</button>
+    </div>
+    <button class="btn run" id="run" type="button">Run check</button>
+  </div>
+  <div class="status"><span><i class="dot" id="dot"></i><span id="when">Not checked yet</span></span></div>
+</header>
+
+<main>
+  <div id="err" class="err" hidden></div>
+
+  <!-- 1. verdict banner -->
+  <section class="card hero" id="hero" aria-label="Verdict">
+    <div class="vhero">
+      <div class="grade score" id="score">–</div>
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="eyebrow">S33K3R v2 verdict</div>
+        <div class="vcall" id="call">Press Run check</div>
+        <div class="lbl" id="sub" style="margin-top:6px">Checks all 4 pillars on BTC/USD. Default answer is NO TRADE.</div>
+      </div>
+      <div class="price">
+        <div class="eyebrow">BTC / USD <span class="badge live" id="srcBadge" style="margin-left:6px">LIVE</span></div>
+        <b id="price">—</b>
+      </div>
+    </div>
+    <div class="plan" id="plan" hidden></div>
+    <div class="lockbar" id="lockbar" hidden></div>
+  </section>
+
+  <!-- 2. pillars -->
+  <section class="pgrid" id="pillars" aria-label="Confluence pillars"></section>
+
+  <!-- 3. risk bar -->
+  <section class="card" aria-label="Paper account risk">
+    <div class="title-row"><h2>Paper account</h2><span class="note" id="trades"></span></div>
+    <div class="riskgrid">
+      <div><div class="eyebrow">Equity</div><b id="equity">—</b><div class="note" id="dayPnl"></div></div>
+      <div><div class="eyebrow">Risk per trade (1R)</div><b id="oneR">—</b><div class="note">sized from the stop, capped at account value</div></div>
+      <div><div class="eyebrow">Daily drawdown</div><b id="dd">—</b><div class="meter" id="ddMeter"><i style="width:0"></i></div></div>
+      <div><div class="eyebrow">Losing streak</div><b id="streak">—</b><div class="pips" id="pips"></div></div>
+    </div>
+    <div class="lockbar" id="acctLock" hidden></div>
+  </section>
+
+  <!-- 4. chart + missing / valid later -->
+  <div class="row">
+    <section class="card main-col" aria-label="BTC/USD chart">
+      <div class="title-row"><h2>BTC/USD · 15m</h2><span class="note">The engine's own candles, with its key levels and the trade plan</span></div>
+      <div id="chart"></div>
+      <div class="legend">
+        <span><i style="border-top:2px solid #9B87FF"></i>major level</span>
+        <span><i style="border-top:2px dashed #6C6A92"></i>minor level</span>
+        <span><i style="border-top:2px solid #FB7185"></i>stop (dashed = plan only, no trade)</span>
+        <span><i style="border-top:2px solid #42E29B"></i>targets</span>
+      </div>
+    </section>
+    <section class="card side-col" aria-label="What's missing" style="display:flex;flex-direction:column;gap:14px">
+      <h2 id="sideTitle">What's missing</h2>
+      <div id="missing" class="empty">Run a check to see the first missing factor.</div>
+      <div id="validIf" hidden></div>
+      <div>
+        <div class="eyebrow" style="margin-bottom:4px">Nearest levels</div>
+        <div class="levels" id="levels"><div class="empty">—</div></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 5. journal -->
+  <section class="card" aria-label="Journal">
+    <div class="title-row"><h2>Paper journal</h2><span class="note">Log every paper trade outcome. Two losses in a row or the daily limit locks the session.</span></div>
+    <form class="log" id="logForm">
+      <label>Direction<select name="direction"><option value="long">Long</option><option value="short">Short</option></select></label>
+      <label>Confluence score<select name="score"><option>4</option><option>3</option><option>2</option><option>1</option><option>0</option></select></label>
+      <label>R result<input name="r_multiple" type="number" step="0.01" placeholder="e.g. 2 or -1" required></label>
+      <label>Rule followed<select name="rule_followed"><option value="y">Yes</option><option value="n">No</option></select></label>
+      <label>Emotion (1 calm – 5 tilted)<select name="emotion"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label class="wide">One-sentence lesson<input name="lesson" maxlength="300" placeholder="What did this trade teach you?" required></label>
+      <div class="wide" style="display:flex;gap:12px;align-items:center"><button class="btn" type="submit">Log result</button><span class="note" id="logMsg"></span></div>
+    </form>
+    <div class="ground" id="ground" hidden>
+      <b>Pause. Forcing trades destroys accounts.</b> Before you look at another chart:
+      <ol>
+        <li>Are all 4 confluence pillars objectively present, or am I hunting for an excuse to click?</li>
+        <li>Am I willing to accept losing the 1% risk amount cleanly right now?</li>
+        <li>Have I hit my daily loss limit or taken more than 2 trades today?</li>
+      </ol>
+    </div>
+    <div class="tbl" style="margin-top:16px">
+      <table>
+        <thead><tr><th>Date / time</th><th>Dir</th><th class="num">Score</th><th>Rule</th><th class="num">R</th><th class="num">P&amp;L</th><th class="num">Emotion</th><th>Lesson</th></tr></thead>
+        <tbody id="journal"><tr><td colspan="8" class="empty">No trades logged yet.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const usd = (x, d = 2) => x == null ? "—" : "$" + Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let sim = false, last = null, chart = null, candles = null, lines = [];
+
+function setSource(isSim) {
+  sim = isSim;
+  $("srcLive").setAttribute("aria-pressed", !sim); $("srcSim").setAttribute("aria-pressed", sim);
+}
+$("srcLive").onclick = () => { setSource(false); run(); };
+$("srcSim").onclick = () => { setSource(true); run(); };
+$("run").onclick = () => run();
+$("news").onchange = () => last && run();
+
+function makeChart() {
+  chart = LightweightCharts.createChart($("chart"), {
+    autoSize: true,
+    layout: {background: {color: "transparent"}, textColor: "#9E9BC4", fontSize: 11, fontFamily: "JetBrains Mono, ui-monospace, monospace"},
+    grid: {vertLines: {color: "rgba(165,150,255,.05)"}, horzLines: {color: "rgba(165,150,255,.06)"}},
+    rightPriceScale: {borderColor: "rgba(165,150,255,.12)"},
+    timeScale: {borderColor: "rgba(165,150,255,.12)", timeVisible: true, secondsVisible: false, rightOffset: 4},
+    crosshair: {mode: 0, vertLine: {color: "rgba(165,150,255,.35)", labelBackgroundColor: "#211C3B"}, horzLine: {color: "rgba(165,150,255,.35)", labelBackgroundColor: "#211C3B"}},
+  });
+  candles = chart.addCandlestickSeries({upColor: "#42E29B", downColor: "#FB7185", borderVisible: false, wickUpColor: "#42E29B", wickDownColor: "#FB7185"});
+}
+
+function drawChart(d) {
+  if (!chart) makeChart();
+  lines.forEach(l => candles.removePriceLine(l)); lines = [];
+  candles.setData(d.candles || []);
+  const add = (price, title, color, style = 0, width = 1, label = true) => price != null &&
+    lines.push(candles.createPriceLine({price, title, color, lineStyle: style, lineWidth: width, axisLabelVisible: label}));
+  // major levels labelled; minor 15m swings as faint unlabelled dashes so the chart stays readable
+  (d.levels || []).forEach(l => l.major ? add(l.price, l.name, "#9B87FF", 0, 1) : add(l.price, "", "#6C6A92", 2, 1, false));
+  const p = d.verdict.plan, live = d.verdict.call.startsWith("ENTER");
+  if (p) {  // on NO TRADE these are the plan the engine measured, not a trade
+    const tag = live ? "" : " (plan)";
+    add(p.stop, "stop" + tag, "#FB7185", live ? 0 : 2, 2);
+    add(p.tp1, "TP1 1.5R" + tag, "#42E29B", 2, 1);
+    if (p.target != null) add(p.target, "TP2" + tag, "#42E29B", live ? 0 : 2, 2);
+  }
+  chart.timeScale().fitContent();
+}
+
+function drawVerdict(d) {
+  const v = d.verdict, call = v.call;
+  const cls = call === "ENTER LONG" ? "long" : call === "ENTER SHORT" ? "short" : call === "SESSION LOCKED" ? "locked" : "none";
+  $("call").textContent = call; $("call").className = "vcall " + cls;
+  $("hero").className = "card hero " + ({long: "go-long", short: "go-short", locked: "lock"}[cls] || "");
+  const locked = call === "SESSION LOCKED";
+  $("score").innerHTML = locked ? "🔒" : `${v.score}<small>/4</small>`;
+  $("score").className = "grade score" + (v.score === 4 ? " a" : "");
+  $("price").textContent = usd(v.price);
+  $("srcBadge").textContent = d.sim ? "SIM" : "LIVE"; $("srcBadge").className = "badge " + (d.sim ? "sim" : "live");
+  $("sub").textContent = locked ? "SESSION LOCKED — STEP AWAY" :
+    call.startsWith("ENTER") ? "All 4 pillars pass. Paper trade only. Stop is fixed: never widen it." :
+    `${v.score} of 4 pillars pass. ${v.missing}`;
+  $("lockbar").hidden = !locked; $("lockbar").textContent = locked ? `SESSION LOCKED — STEP AWAY. ${v.lock_reason}. No more setups today; the lock clears tomorrow.` : "";
+
+  const plan = $("plan");
+  if (call.startsWith("ENTER") && v.plan && v.size) {
+    const p = v.plan, s = v.size;
+    plan.hidden = false;
+    plan.innerHTML = [
+      ["Entry zone", usd(p.entry)], ["Hard stop", usd(p.stop), "down"],
+      ["TP1 (1.5R)", usd(p.tp1), "up"], [`TP2 runner · ${esc(p.target_name)}`, `${usd(p.target)} · ${p.rr.toFixed(2)}R`, "up"],
+      ["Max size", `${s.btc.toFixed(5)} BTC`, "", `${usd(s.usd)}, risking ${usd(s.risk_usd)}${s.capped ? " (capped at account value)" : ""}`],
+    ].map(([k, val, c = "", note = ""]) => `<div class="box ${c}"><span class="eyebrow">${k}</span><b>${val}</b>${note ? `<span class="note">${note}</span>` : ""}</div>`).join("");
+  } else { plan.hidden = true; plan.innerHTML = ""; }
+
+  $("pillars").innerHTML = locked ? "" : v.pillars.map((p, i) => {
+    const st = p.passed ? "pass" : p.skipped ? "skip" : "fail";
+    const tag = p.passed ? '<span class="tag yes">PASS</span>' : p.skipped ? '<span class="tag off">SKIPPED</span>' : '<span class="tag no">FAIL</span>';
+    return `<div class="card pcard ${st}"><div class="top"><span class="n">PILLAR ${i + 1}</span>${tag}</div>
+      <h3>${esc(p.name)}</h3><p>${esc(p.reason)}</p>
+      ${!p.passed && p.wait_for ? `<div class="if">Passes if: <b>${esc(p.wait_for)}</b></div>` : ""}</div>`;
+  }).join("");
+
+  // side panel
+  if (locked) {
+    $("sideTitle").textContent = "Session locked";
+    $("missing").className = "miss"; $("missing").innerHTML = esc(v.lock_reason);
+    $("validIf").hidden = true;
+  } else if (call.startsWith("ENTER")) {
+    $("sideTitle").textContent = "Setup is valid";
+    $("missing").className = "valid"; $("missing").innerHTML = "Nothing missing: 4 / 4. Plan the paper trade, then log the outcome below.";
+    $("validIf").hidden = true;
+  } else {
+    $("sideTitle").textContent = "What's missing";
+    $("missing").className = "miss"; $("missing").innerHTML = `<b>Missing:</b> ${esc(v.missing)}`;
+    $("validIf").hidden = !v.wait_for; $("validIf").className = "valid";
+    $("validIf").innerHTML = `<b>Valid later if:</b> ${esc(v.wait_for)}`;
+  }
+  const price = v.price;
+  $("levels").innerHTML = (d.levels || []).length ? [...d.levels].sort((a, b) => b.price - a.price).map(l =>
+    `<div class="kv"><span>${esc(l.name)}${l.major ? "" : ' <span class="dim3">(minor)</span>'}</span>
+     <span class="mono">${usd(l.price, 0)} <span class="${l.price > price ? "up" : "down"}">${l.price > price ? "+" : "−"}${usd(Math.abs(l.price - price), 0)}</span></span></div>`).join("")
+    : '<div class="empty">—</div>';
+  if (v.score != null) document.querySelector('#logForm [name=score]').value = String(v.score);
+  if (call === "ENTER SHORT") document.querySelector('#logForm [name=direction]').value = "short";
+  if (call === "ENTER LONG") document.querySelector('#logForm [name=direction]').value = "long";
+}
+
+function drawAccount(a) {
+  $("equity").textContent = usd(a.equity);
+  $("dayPnl").innerHTML = `Today <span class="${a.day_pnl < 0 ? "down" : a.day_pnl > 0 ? "up" : ""}">${a.day_pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.day_pnl))}</span>`;
+  $("oneR").textContent = `${usd(a.risk_usd)} · ${a.risk_pct}%`;
+  const used = Math.max(0, -a.day_pnl), frac = Math.min(1, used / a.daily_loss_usd);
+  $("dd").textContent = `${usd(used)} / ${usd(a.daily_loss_usd)}`;
+  $("ddMeter").className = "meter" + (frac >= 1 ? " bad" : frac >= .5 ? " warn" : "");
+  $("ddMeter").firstElementChild.style.width = (frac * 100) + "%";
+  $("streak").textContent = `${a.streak} / ${a.max_streak}`;
+  $("pips").innerHTML = Array.from({length: a.max_streak}, (_, i) => `<i class="${i < a.streak ? "on" : ""}"></i>`).join("");
+  $("trades").textContent = `${a.trades_today} trade(s) today`;
+  $("acctLock").hidden = !a.locked;
+  $("acctLock").textContent = a.locked ? `SESSION LOCKED — STEP AWAY. ${a.lock_reason}.` : "";
+}
+
+function drawJournal(rows) {
+  $("journal").innerHTML = rows.length ? rows.map(r => {
+    const R = parseFloat(r.r_multiple), pnl = parseFloat(r.pnl_usd);
+    return `<tr><td class="mono">${esc(r.date_time)}</td><td>${esc(r.direction)}</td><td class="num">${esc(r.score)}/4</td>
+      <td>${r.rule_followed === "Y" ? '<span class="tag yes">Y</span>' : '<span class="tag no">N</span>'}</td>
+      <td class="num ${R < 0 ? "down" : "up"}">${R > 0 ? "+" : ""}${R.toFixed(2)}R</td>
+      <td class="num ${pnl < 0 ? "down" : "up"}">${pnl < 0 ? "−" : "+"}${usd(Math.abs(pnl))}</td>
+      <td class="num">${esc(r.emotion)}</td><td>${esc(r.lesson)}</td></tr>`;
+  }).join("") : '<tr><td colspan="8" class="empty">No trades logged yet.</td></tr>';
+}
+
+async function run() {
+  $("run").disabled = true; $("run").textContent = "Checking…"; $("dot").className = "dot warn";
+  try {
+    const r = await fetch(`/api/check?sim=${sim}&news_clear=${$("news").checked}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    last = d; $("err").hidden = true;
+    drawVerdict(d); drawAccount(d.account); drawChart(d);
+    $("dot").className = "dot ok";
+    $("when").textContent = `${d.sim ? "Sim" : "Live"} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
+  } catch (e) {
+    $("err").hidden = false; $("err").textContent = e.message;
+    $("dot").className = "dot bad"; $("when").textContent = "Check failed";
+  } finally { $("run").disabled = false; $("run").textContent = "Run check"; }
+}
+
+async function loadAccount() {
+  const d = await (await fetch("/api/account")).json();
+  drawAccount(d.account); drawJournal(d.journal);
+}
+
+$("logForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target), body = Object.fromEntries(f);
+  body.rule_followed = body.rule_followed === "y";
+  const r = await fetch("/api/journal", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) { $("logMsg").textContent = "Not logged: " + d.detail; return; }
+  $("logMsg").textContent = `Logged ${d.row.direction} ${d.row.r_multiple}R (${d.row.pnl_usd >= 0 ? "+" : ""}$${d.row.pnl_usd}).`;
+  ev.target.reset();
+  drawAccount(d.account); drawJournal(d.journal);
+  // tilt gatekeeper: high emotion, a broken rule or a loss streak gets the grounding checks
+  $("ground").hidden = !(+body.emotion >= 4 || !body.rule_followed || d.account.streak >= 1 || d.account.locked);
+  if (d.account.locked) run();
+};
+
+(async () => {
+  const c = await (await fetch("/api/config")).json();
+  setSource(c.sim);
+  await loadAccount();
+  run();
+})();
+</script>
+</body>
+</html>

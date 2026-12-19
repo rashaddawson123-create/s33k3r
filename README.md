@@ -165,7 +165,14 @@ python -m s33k3r.spot check --news-clear     # live verdict card (drop --news-cl
 python -m s33k3r.spot check --sim            # offline demo on simulated candles
 python -m s33k3r.spot result --direction long --score 4 --r -1 --rule-followed y --emotion 2 --lesson "..."
 python -m s33k3r.spot status                 # equity, today's P&L, losing streak, lock
+python -m s33k3r.spot serve --port 8000      # web dashboard on http://127.0.0.1:8000 (add --sim for offline demo)
 ```
+
+The dashboard shows the same verdict as `check`: a verdict banner (call, score out of 4, BTC price, Live/Sim),
+the four pillars with pass/fail, reason and what would make each pass, the paper account (equity, 1R, daily
+drawdown against the limit, losing streak), a 15m chart with the engine's key levels and the plan's stop and
+targets, the missing factor and "valid later if" level, and the journal with a form to log outcomes. The macro
+news checkbox is the `--news-clear` flag. Logging a loss, a broken rule or an emotion of 4+ shows the grounding checks.
 
 | Pillar | Exact rule |
 |---|---|
