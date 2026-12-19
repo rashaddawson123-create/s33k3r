@@ -266,8 +266,8 @@ function drawVerdict(d) {
   }
   const price = v.price;
   $("levels").innerHTML = (d.levels || []).length ? [...d.levels].sort((a, b) => b.price - a.price).map(l =>
-    `<div class="kv"><span>${esc(l.name)}${l.major ? "" : ' <span class="dim3">(minor)</span>'}</span>
-     <span class="mono">${usd(l.price, 0)} <span class="${l.price > price ? "up" : "down"}">${l.price > price ? "+" : "−"}${usd(Math.abs(l.price - price), 0)}</span></span></div>`).join("")
+    `<div class="kv"><span>${esc(l.name)}${l.major ? "" : ' <span class="dim3">(minor)</span>'}${l.role ? `<br><span class="note">${esc(l.role)}</span>` : ""}</span>
+     <span class="mono">${usd(l.price, 0)} <span class="dim">${usd(Math.abs(l.price - price), 0)} ${l.side}</span></span></div>`).join("")
     : '<div class="empty">—</div>';
   if (v.score != null) document.querySelector('#logForm [name=score]').value = String(v.score);
   if (call === "ENTER SHORT") document.querySelector('#logForm [name=direction]').value = "short";
@@ -309,9 +309,18 @@ async function run() {
     last = d; $("err").hidden = true;
     drawVerdict(d); drawAccount(d.account); drawChart(d);
     $("dot").className = "dot ok";
-    $("when").textContent = `${d.sim ? "Sim" : "Live"} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
+    $("when").textContent = `${d.sim ? "Sim" : "Live · " + d.source}${d.cached ? " (cached)" : ""} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
+    $("srcBadge").textContent = d.sim ? "SIM" : "LIVE · " + d.source.toUpperCase();
   } catch (e) {
     $("err").hidden = false; $("err").textContent = e.message;
+    // never leave an older (or simulated) verdict on screen as if it were current
+    $("call").textContent = "NO DATA"; $("call").className = "vcall none"; $("hero").className = "card hero";
+    $("score").textContent = "–"; $("price").textContent = "—"; $("plan").hidden = true; $("pillars").innerHTML = "";
+    if (chart) { lines.forEach(l => candles.removePriceLine(l)); lines = []; candles.setData([]); }
+    $("levels").innerHTML = '<div class="empty">—</div>'; $("validIf").hidden = true;
+    $("sideTitle").textContent = "What's missing"; $("missing").className = "miss"; $("missing").textContent = "Fresh market data.";
+    $("sub").textContent = "No verdict without fresh data. Default is NO TRADE.";
+    $("srcBadge").textContent = sim ? "SIM" : "LIVE"; $("srcBadge").className = "badge " + (sim ? "sim" : "live");
     $("dot").className = "dot bad"; $("when").textContent = "Check failed";
   } finally { $("run").disabled = false; $("run").textContent = "Run check"; }
 }

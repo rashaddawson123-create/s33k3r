@@ -23,9 +23,10 @@ def _check(a) -> int:
     if st["locked"]:
         v = evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"])
     else:
-        d = data.simulated() if a.sim else asyncio.run(data.fetch_all())
-        if not d["m5"]:
-            print("No candles came back from Coinbase. Check the connection and try again.", file=sys.stderr)
+        try:
+            d = data.simulated() if a.sim else asyncio.run(data.fetch_all())
+        except data.CandleError as e:
+            print(f"No candles from any exchange ({e}). Check the connection and try again.", file=sys.stderr)
             return 1
         v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear)
     if a.json:
@@ -36,6 +37,8 @@ def _check(a) -> int:
     else:
         if a.sim:
             print("(SIMULATED candles: for trying the command, not a real market read)\n")
+        elif d.get("source") and d["source"] != "Coinbase":
+            print(f"(Coinbase didn't answer; candles from {d['source']})\n")
         print(card.render(v, st))
     return 0
 
