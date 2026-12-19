@@ -1,0 +1,108 @@
+"""Dashboard routes for the Kalshi 15-minute mode. Mounted by `s33k3r.spot.web.create_app`, so one server
+shows both pages: Kalshi at `/` (default) and spot at `/spot`. Paper only: no route can place an order."""
+from __future__ import annotations
+
+import time
+
+import httpx
+from fastapi import Body, FastAPI, HTTPException
+
+from ..spot import journal
+from ..spot.risk import RiskRuleError
+from . import assets, data, market, paper
+from .verdict import KVerdict, evaluate
+
+CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
+
+
+def verdict_json(v: KVerdict) -> dict:
+    return {"call": v.call, "score": v.score, "price": v.price, "missing": v.missing, "wait_for": v.wait_for,
+            "lock_reason": v.lock_reason, "plan": v.plan,
+            "pillars": [{"name": p.name, "passed": p.passed, "reason": p.reason, "wait_for": p.wait_for,
+                         "skipped": p.reason.startswith("not checked")} for p in v.pillars]}
+
+
+def _bars(bars: list[dict]) -> list[dict]:
+    return [{"time": int(b["t"]), "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]} for b in bars]
+
+
+def register(app: FastAPI, sim_default: bool, account_json) -> None:
+    async def load(sim: bool, asset: str) -> dict:
+        if sim:
+            return data.simulated(asset=asset)
+        try:
+            return await data.fetch_all(asset=asset)
+        except Exception as e:  # every exchange failed, or Kalshi didn't answer
+            raise HTTPException(503, f"Couldn't load live data ({e}). Try again in a minute, or switch to Sim.")
+
+    async def check(sim: bool, news_clear: bool, asset: str) -> tuple[KVerdict, dict | None]:
+        st = journal.state()
+        if st["locked"]:
+            return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), None
+        d = await load(sim, asset)
+        return evaluate(d, st["risk_cfg"], news_clear=news_clear), d
+
+    @app.get("/api/kalshi/check")
+    async def kalshi_check(sim: bool = sim_default, news_clear: bool = False, asset: str = assets.DEFAULT):
+        try:
+            a = assets.get(asset)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        v, d = await check(sim, news_clear, a.key)
+        sb = v.pillars[1].data if len(v.pillars) > 1 else {}
+        buffer = {"up": sb["strike"] + sb["atr_1m"], "down": sb["strike"] - sb["atr_1m"]} if sb.get("atr_1m") else None
+        return {"buffer": buffer, "verdict": verdict_json(v), "candles": _bars(d["m1"][-CHART_BARS:]) if d else [],
+                "asset": {"key": a.key, "name": a.name, "series": a.series}, "sim": sim,
+                "source": "Simulated" if sim else (d or {}).get("source", ""), "checked_at": time.time(),
+                "account": account_json(), "ticket": paper.ticket()}
+
+    @app.post("/api/kalshi/take")
+    async def kalshi_take(body: dict = Body(default={})):
+        sim, asset = bool(body.get("sim", sim_default)), str(body.get("asset", assets.DEFAULT))
+        # always a fresh server-side check: the page can't paper-trade a verdict the engine didn't just give
+        v, _ = await check(sim, bool(body.get("news_clear")), asset)
+        try:
+            t = paper.take(v, sim=sim)
+        except RiskRuleError as e:
+            raise HTTPException(409, str(e))
+        return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
+
+    @app.get("/api/kalshi/ticket")
+    def kalshi_ticket():
+        return {"ticket": paper.ticket(), "account": account_json()}
+
+    @app.post("/api/kalshi/settle")
+    async def kalshi_settle(body: dict = Body(...)):
+        t = paper.ticket()
+        if not t:
+            raise HTTPException(409, "no open paper ticket")
+        res = body.get("result")
+        if not res:
+            if t.get("sim"):
+                raise HTTPException(400, "simulated ticket: pick how it settled (YES or NO)")
+            if time.time() < t["close_ts"]:
+                raise HTTPException(409, "the window is still open")
+            try:
+                async with httpx.AsyncClient(timeout=12) as http:
+                    res = market.result(await market.market(http, t["ticker"]))
+            except httpx.HTTPError as e:
+                raise HTTPException(503, f"Kalshi didn't answer ({e}). Try again, or pick the result yourself.")
+            if not res:
+                raise HTTPException(409, "Kalshi hasn't posted the result yet (usually a minute or two after the "
+                                         "close). Try again, or pick the result yourself.")
+        try:
+            out = paper.settle(str(res), bool(body.get("rule_followed", True)), int(body.get("emotion", 0)),
+                               str(body.get("lesson", "")))
+        except RiskRuleError as e:
+            raise HTTPException(409, str(e))
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e) or "fill in every field")
+        return {**out, "result": res, "account": account_json(), "journal": journal.rows()[::-1]}
+
+    @app.post("/api/kalshi/cancel")
+    def kalshi_cancel():
+        try:
+            t = paper.cancel()
+        except RiskRuleError as e:
+            raise HTTPException(409, str(e))
+        return {"cancelled": t, "account": account_json()}

@@ -1,8 +1,10 @@
-"""S33K3R v2 web dashboard: the verdict card, pillars, risk state, chart and journal in one page.
+"""S33K3R v2 web dashboard: the verdict card, pillars, risk state, chart and journal.
 
-    python -m s33k3r.spot serve --port 8000 [--sim]
+    python -m s33k3r.spot serve --port 8000 [--sim]      (or python -m s33k3r.kalshi15 serve)
 
-Then open http://127.0.0.1:8000. Same rules and files as the CLI: the page only calls `verdict.evaluate`,
+Then open http://127.0.0.1:8000: the Kalshi 15-minute page is the default, spot BTC/USD is at /spot.
+Both share one paper account, journal and session lock. Kalshi routes live in `s33k3r.kalshi15.web`.
+Same rules and files as the CLI: the page only calls `verdict.evaluate`,
 `journal.state` and `journal.log`, so the dashboard and `check` / `result` / `status` always agree.
 `--sim` starts the page on simulated candles (offline demo); the page can switch Live/Sim per check.
 """
@@ -92,11 +94,18 @@ def create_app(sim: bool = False) -> FastAPI:
 
     @app.get("/")
     def index():
+        return FileResponse(STATIC / "kalshi.html")
+
+    @app.get("/spot")
+    def spot_page():
         return FileResponse(STATIC / "spot.html")
 
     @app.get("/api/config")
     def config():
         return {"sim": sim}
+
+    from ..kalshi15.web import register
+    register(app, sim, account_json)
 
     @app.get("/api/check")
     async def check(sim: bool = sim, news_clear: bool = False):

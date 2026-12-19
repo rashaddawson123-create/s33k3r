@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S33K3R v2 · Kalshi 15m</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/v2.css">
+<style>
+.vcall.yes{color:var(--up);text-shadow:0 0 34px var(--up-glow)}
+.vcall.no{color:var(--down);text-shadow:0 0 34px var(--down-glow)}
+.card.hero.go-yes{border-color:var(--up);box-shadow:0 0 0 1px var(--up),0 34px 80px -24px var(--up-glow)}
+.card.hero.go-no{border-color:var(--down);box-shadow:0 0 0 1px var(--down),0 34px 80px -24px var(--down-glow)}
+.facts{display:flex;gap:26px;flex-wrap:wrap}
+.facts b{display:block;font:600 24px var(--mono);color:var(--bright);margin-top:2px}
+.facts .clock b{color:var(--amber)}
+.take{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.btn.go{background:linear-gradient(#42E29B,#1FA56C);color:#062012;border-color:transparent}
+.btn.go.no{background:linear-gradient(#FB7185,#D9415A);color:#2A0710}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.tix{padding:14px 16px;border-radius:12px;background:var(--glass2);border:1px solid var(--line);line-height:1.6}
+.tix b{color:var(--bright)}
+.how{color:var(--text2);font-size:13px;line-height:1.6;margin:0}
+.how li{margin:2px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="11" stroke-width="1.6" opacity=".55"/><circle cx="13" cy="13" r="5.5" stroke-width="1.6"/><path d="M13 2v4M13 20v4M2 13h4M20 13h4" stroke-width="1.6" stroke-linecap="round"/></svg>
+    s33k3r <span class="acc">v2</span>
+  </div>
+  <nav class="modes" aria-label="Mode"><a href="/" aria-current="page">Kalshi 15m</a><a href="/spot">Spot</a></nav>
+  <span class="badge paper">PAPER · NO REAL ORDERS</span>
+  <div class="grow"></div>
+  <div class="controls">
+    <label class="check"><input type="checkbox" id="news"> No major macro news before this window closes</label>
+    <label class="check"><input type="checkbox" id="auto" checked> Auto-check every 20s</label>
+    <div class="seg" role="group" aria-label="Data source">
+      <button type="button" id="srcLive" aria-pressed="true">Live</button>
+      <button type="button" id="srcSim" aria-pressed="false">Sim</button>
+    </div>
+    <button class="btn run" id="run" type="button">Run check</button>
+  </div>
+  <div class="status"><span><i class="dot" id="dot"></i><span id="when">Not checked yet</span></span></div>
+</header>
+
+<main>
+  <div id="err" class="err" hidden></div>
+
+  <!-- 1. verdict -->
+  <section class="card hero" id="hero" aria-label="Verdict">
+    <div class="vhero">
+      <div class="grade score" id="score">–</div>
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="eyebrow">S33K3R v2 verdict · <span id="series">KXBTC15M</span> · <span id="ticker">—</span></div>
+        <div class="vcall" id="call">Press Run check</div>
+        <div class="lbl" id="sub" style="margin-top:6px">Checks all 4 pillars on the Kalshi 15-minute window open now. Default answer is NO TRADE.</div>
+      </div>
+      <div class="facts">
+        <div><div class="eyebrow"><span id="assetName">BTC</span> <span class="badge live" id="srcBadge" style="margin-left:6px">LIVE</span></div><b id="price">—</b></div>
+        <div><div class="eyebrow">Strike <span id="strikeEst" class="dim3"></span></div><b id="strike">—</b></div>
+        <div class="clock"><div class="eyebrow">Window closes in</div><b id="left">—</b></div>
+      </div>
+    </div>
+    <div class="plan" id="plan" hidden></div>
+    <div class="take" id="takeRow" hidden>
+      <button class="btn go" id="take" type="button">Take paper trade</button>
+      <span class="note" id="takeMsg">Records the ticket. Nothing is sent to Kalshi. Hold it to settlement.</span>
+    </div>
+    <div class="lockbar" id="lockbar" hidden></div>
+  </section>
+
+  <!-- 2. pillars -->
+  <section class="pgrid" id="pillars" aria-label="Confluence pillars"></section>
+
+  <!-- 3. chart + missing -->
+  <div class="row">
+    <section class="card main-col" aria-label="1-minute chart">
+      <div class="title-row"><h2><span id="assetName2">BTC</span> · 1m</h2><span class="note">The engine's own 1-minute candles, with this window's strike</span></div>
+      <div id="chart"></div>
+      <div class="legend">
+        <span><i style="border-top:2px solid #F6C560"></i>strike (YES wins at or above it)</span>
+        <span><i style="border-top:2px dashed #9B87FF"></i>1 × 1m ATR buffer</span>
+      </div>
+    </section>
+    <section class="card side-col" aria-label="What's missing" style="display:flex;flex-direction:column;gap:14px">
+      <h2 id="sideTitle">What's missing</h2>
+      <div id="missing" class="empty">Run a check to see the first missing factor.</div>
+      <div id="validIf" hidden></div>
+      <div>
+        <div class="eyebrow" style="margin-bottom:6px">How this market works</div>
+        <ul class="how">
+          <li>YES pays $1 if <span id="assetName3">BTC</span> settles at or above the strike when the window ends; NO pays $1 if below.</li>
+          <li>You pay the price (e.g. 62¢) per contract. That's the most you can lose: there is no stop-loss.</li>
+          <li>The engine only says BUY when its chance beats Kalshi's price by 3¢+ after fees and all 4 pillars pass.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- 4. account -->
+  <section class="card" aria-label="Paper account risk">
+    <div class="title-row"><h2>Paper account</h2><span class="note" id="trades"></span></div>
+    <div class="riskgrid">
+      <div><div class="eyebrow">Equity</div><b id="equity">—</b><div class="note" id="dayPnl"></div></div>
+      <div><div class="eyebrow">Max cost per ticket (1R)</div><b id="oneR">—</b><div class="note">the stake is the whole risk</div></div>
+      <div><div class="eyebrow">Daily drawdown</div><b id="dd">—</b><div class="meter" id="ddMeter"><i style="width:0"></i></div></div>
+      <div><div class="eyebrow">Losing streak</div><b id="streak">—</b><div class="pips" id="pips"></div></div>
+    </div>
+    <div class="lockbar" id="acctLock" hidden></div>
+  </section>
+
+  <!-- 5. open ticket + journal -->
+  <section class="card" aria-label="Paper ticket and journal">
+    <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Settle it after the window closes; the result goes into the journal.</span></div>
+    <div id="tix" class="tix">No open paper ticket. When the verdict is BUY YES or BUY NO, press <b>Take paper trade</b>.</div>
+    <form class="log" id="settleForm" hidden style="margin-top:14px">
+      <label>How it settled<select name="result"><option value="">Ask Kalshi</option><option value="yes">YES</option><option value="no">NO</option></select></label>
+      <label>Rule followed<select name="rule_followed"><option value="y">Yes</option><option value="n">No</option></select></label>
+      <label>Emotion (1 calm – 5 tilted)<select name="emotion"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label class="wide">One-sentence lesson<input name="lesson" maxlength="300" placeholder="What did this trade teach you?" required></label>
+      <div class="wide" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button class="btn" type="submit" id="settleBtn">Settle &amp; log</button>
+        <button class="btn" type="button" id="cancel">Cancel (I didn't take it)</button>
+        <span class="note" id="settleMsg"></span>
+      </div>
+    </form>
+    <div class="ground" id="ground" hidden style="margin-top:14px">
+      <b>Pause. Forcing trades destroys accounts.</b> Before you look at another chart:
+      <ol>
+        <li>Are all 4 confluence pillars objectively present, or am I hunting for an excuse to click?</li>
+        <li>Am I willing to accept losing the 1% risk amount cleanly right now?</li>
+        <li>Have I hit my daily loss limit or taken more than 2 trades today?</li>
+      </ol>
+    </div>
+    <div class="title-row" style="margin-top:20px"><h2>Paper journal</h2><span class="note">Kalshi and spot share one journal and one lock. R = P&amp;L ÷ stake.</span></div>
+    <div class="tbl">
+      <table>
+        <thead><tr><th>Date / time</th><th>Side</th><th class="num">Score</th><th>Rule</th><th class="num">R</th><th class="num">P&amp;L</th><th class="num">Emotion</th><th>Lesson</th></tr></thead>
+        <tbody id="journal"><tr><td colspan="8" class="empty">No trades logged yet.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const usd = (x, d = 2) => x == null ? "—" : "$" + Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
+const cents = x => x == null ? "—" : Math.round(x * 100) + "¢";
+const pct = x => x == null ? "—" : Math.round(x * 100) + "%";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let sim = false, last = null, chart = null, candles = null, lines = [], clockSkew = 0, busy = false;
+
+function setSource(isSim) { sim = isSim; $("srcLive").setAttribute("aria-pressed", !sim); $("srcSim").setAttribute("aria-pressed", sim); }
+$("srcLive").addEventListener("click", () => { setSource(false); run(); });
+$("srcSim").addEventListener("click", () => { setSource(true); run(); });
+$("run").addEventListener("click", () => run());
+$("news").addEventListener("change", () => last && run());
+setInterval(() => { if ($("auto").checked && !busy && !document.hidden) run(); }, 20000);
+
+// countdown to the window close, ticking between checks
+setInterval(() => {
+  const p = last && last.verdict.plan;
+  if (!p) { $("left").textContent = "—"; return; }
+  const s = Math.max(0, Math.round(p.close_ts - (Date.now() / 1000 + clockSkew)));
+  $("left").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  if (s === 0 && $("auto").checked && !busy) run();
+}, 1000);
+
+function makeChart() {
+  chart = LightweightCharts.createChart($("chart"), {
+    autoSize: true,
+    layout: {background: {color: "transparent"}, textColor: "#9E9BC4", fontSize: 11, fontFamily: "JetBrains Mono, ui-monospace, monospace"},
+    grid: {vertLines: {color: "rgba(165,150,255,.05)"}, horzLines: {color: "rgba(165,150,255,.06)"}},
+    rightPriceScale: {borderColor: "rgba(165,150,255,.12)"},
+    timeScale: {borderColor: "rgba(165,150,255,.12)", timeVisible: true, secondsVisible: false, rightOffset: 4},
+    crosshair: {mode: 0},
+  });
+  candles = chart.addCandlestickSeries({upColor: "#42E29B", downColor: "#FB7185", borderVisible: false, wickUpColor: "#42E29B", wickDownColor: "#FB7185"});
+}
+
+function drawChart(d) {
+  if (!chart) makeChart();
+  lines.forEach(l => candles.removePriceLine(l)); lines = [];
+  candles.setData(d.candles || []);
+  const p = d.verdict.plan;
+  const add = (price, title, color, style = 0, width = 1) => price != null &&
+    lines.push(candles.createPriceLine({price, title, color, lineStyle: style, lineWidth: width, axisLabelVisible: true}));
+  if (p && p.strike) add(p.strike, "strike", "#F6C560", 0, 2);
+  const buf = d.buffer;
+  if (buf) { add(buf.up, "+1 ATR", "#9B87FF", 2, 1); add(buf.down, "−1 ATR", "#9B87FF", 2, 1); }
+  candles.setMarkers(p ? [{time: p.open_ts, position: "aboveBar", color: "#F6C560", shape: "arrowDown", text: "open"}] : []);
+  chart.timeScale().fitContent();
+}
+
+function planBoxes(v) {
+  const p = v.plan;
+  if (!p) return "";
+  const S = p.side.toUpperCase();
+  const box = (k, val, c = "", note = "") => `<div class="box ${c}"><span class="eyebrow">${k}</span><b>${val}</b>${note ? `<span class="note">${note}</span>` : ""}</div>`;
+  if (v.call.startsWith("BUY")) return [
+    box("Buy (limit)", `${p.contracts} × ${S} @ ${cents(p.price)}`, p.side === "yes" ? "up" : "down", "or better; hold to settlement"),
+    box("Cost = max loss", usd(p.cost), "down", `incl. ${usd(p.fee)} fee · no stop-loss`),
+    box(`If ${S} wins`, `+${usd(p.profit_if_win)}`, "up", `paid ${usd(p.payout)} · +${(p.profit_if_win / p.cost).toFixed(2)}R`),
+    box("Engine vs Kalshi", `${pct(p.prob_win)} vs ${cents(p.price)}`, "", `edge +${(p.edge * 100).toFixed(1)}¢ per contract after fees`),
+  ].join("");
+  return [
+    box("Engine chance YES", pct(p.prob_yes)),
+    box("Kalshi YES ask", cents(p.yes_ask)), box("Kalshi NO ask", cents(p.no_ask)),
+    box(`Edge on ${S}`, p.edge == null ? "—" : `${p.edge >= 0 ? "+" : ""}${(p.edge * 100).toFixed(1)}¢`, p.edge >= 0.03 ? "up" : "", "after fees · needs +3¢"),
+  ].join("");
+}
+
+function drawVerdict(d) {
+  const v = d.verdict, call = v.call, p = v.plan;
+  const cls = call === "BUY YES" ? "yes" : call === "BUY NO" ? "no" : call === "SESSION LOCKED" ? "locked" : "none";
+  $("call").textContent = call; $("call").className = "vcall " + cls;
+  $("hero").className = "card hero " + ({yes: "go-yes", no: "go-no", locked: "lock"}[cls] || "");
+  const locked = call === "SESSION LOCKED";
+  $("score").innerHTML = locked ? "🔒" : `${v.score}<small>/4</small>`;
+  $("score").className = "grade score" + (v.score === 4 ? " a" : "");
+  $("price").textContent = usd(v.price);
+  $("strike").textContent = p ? usd(p.strike) : "—";
+  $("strikeEst").textContent = p && p.strike_estimated ? "(estimated)" : "";
+  $("ticker").textContent = p ? p.ticker : "—";
+  ["assetName", "assetName2", "assetName3"].forEach(id => $(id).textContent = d.asset.name);
+  $("series").textContent = d.asset.series;
+  $("srcBadge").textContent = d.sim ? "SIM" : "LIVE"; $("srcBadge").className = "badge " + (d.sim ? "sim" : "live");
+  $("sub").textContent = locked ? "SESSION LOCKED — STEP AWAY" :
+    call.startsWith("BUY") ? `All 4 pillars pass. Paper trade only: the most you can lose is the cost below.` :
+    `${v.score} of 4 pillars pass. ${v.missing}`;
+  $("lockbar").hidden = !locked; $("lockbar").textContent = locked ? `SESSION LOCKED — STEP AWAY. ${v.lock_reason}. No more setups today; the lock clears tomorrow.` : "";
+  $("plan").hidden = locked || !p; $("plan").innerHTML = locked ? "" : planBoxes(v);
+  const canTake = call.startsWith("BUY") && !d.ticket;
+  $("takeRow").hidden = !call.startsWith("BUY");
+  $("take").disabled = !canTake; $("take").className = "btn go" + (call === "BUY NO" ? " no" : "");
+  $("take").textContent = call.startsWith("BUY") ? `Take paper trade: ${call.slice(4)}` : "Take paper trade";
+  $("takeMsg").textContent = d.ticket ? "A ticket is already open: settle it first (one setup at a time)." : "Records the ticket. Nothing is sent to Kalshi. Hold it to settlement.";
+
+  $("pillars").innerHTML = locked ? "" : v.pillars.map((pl, i) => {
+    const st = pl.passed ? "pass" : pl.skipped ? "skip" : "fail";
+    const tag = pl.passed ? '<span class="tag yes">PASS</span>' : pl.skipped ? '<span class="tag off">SKIPPED</span>' : '<span class="tag no">FAIL</span>';
+    return `<div class="card pcard ${st}"><div class="top"><span class="n">PILLAR ${i + 1}</span>${tag}</div>
+      <h3>${esc(pl.name)}</h3><p>${esc(pl.reason)}</p>
+      ${!pl.passed && pl.wait_for ? `<div class="if">Passes if: <b>${esc(pl.wait_for)}</b></div>` : ""}</div>`;
+  }).join("");
+
+  if (locked) {
+    $("sideTitle").textContent = "Session locked";
+    $("missing").className = "miss"; $("missing").textContent = v.lock_reason; $("validIf").hidden = true;
+  } else if (call.startsWith("BUY")) {
+    $("sideTitle").textContent = "Setup is valid";
+    $("missing").className = "valid"; $("missing").textContent = "Nothing missing: 4 / 4. Take the paper ticket, hold it to the close, then settle it below.";
+    $("validIf").hidden = true;
+  } else {
+    $("sideTitle").textContent = "What's missing";
+    $("missing").className = "miss"; $("missing").innerHTML = `<b>Missing:</b> ${esc(v.missing)}`;
+    $("validIf").hidden = !v.wait_for; $("validIf").className = "valid";
+    $("validIf").innerHTML = `<b>Valid later if:</b> ${esc(v.wait_for)}`;
+  }
+}
+
+function drawAccount(a) {
+  $("equity").textContent = usd(a.equity);
+  $("dayPnl").innerHTML = `Today <span class="${a.day_pnl < 0 ? "down" : a.day_pnl > 0 ? "up" : ""}">${a.day_pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.day_pnl))}</span>`;
+  $("oneR").textContent = `${usd(a.risk_usd)} · ${a.risk_pct}%`;
+  const used = Math.max(0, -a.day_pnl), frac = Math.min(1, used / a.daily_loss_usd);
+  $("dd").textContent = `${usd(used)} / ${usd(a.daily_loss_usd)}`;
+  $("ddMeter").className = "meter" + (frac >= 1 ? " bad" : frac >= .5 ? " warn" : "");
+  $("ddMeter").firstElementChild.style.width = (frac * 100) + "%";
+  $("streak").textContent = `${a.streak} / ${a.max_streak}`;
+  $("pips").innerHTML = Array.from({length: a.max_streak}, (_, i) => `<i class="${i < a.streak ? "on" : ""}"></i>`).join("");
+  $("trades").textContent = `${a.trades_today} trade(s) today`;
+  $("acctLock").hidden = !a.locked;
+  $("acctLock").textContent = a.locked ? `SESSION LOCKED — STEP AWAY. ${a.lock_reason}.` : "";
+}
+
+function drawTicket(t) {
+  $("settleForm").hidden = !t;
+  if (!t) { $("tix").innerHTML = "No open paper ticket. When the verdict is BUY YES or BUY NO, press <b>Take paper trade</b>."; return; }
+  const closes = new Date(t.close_ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  $("tix").innerHTML = `<b>${t.contracts} × ${t.side.toUpperCase()}</b> on <span class="mono">${esc(t.ticker)}</span> at <b>${cents(t.price)}</b>
+    · cost ${usd(t.cost)} · pays ${usd(t.payout)} if ${t.side.toUpperCase()} · strike ${usd(t.strike)} · window closes <b>${closes}</b>${t.sim ? " · <span class='badge sim'>SIM</span>" : ""}`;
+  $("settleForm").querySelector("[name=result]").options[0].disabled = !!t.sim;
+  if (t.sim && !$("settleForm").querySelector("[name=result]").value) $("settleForm").querySelector("[name=result]").value = "yes";
+}
+
+function drawJournal(rows) {
+  $("journal").innerHTML = rows.length ? rows.map(r => {
+    const R = parseFloat(r.r_multiple), pnl = parseFloat(r.pnl_usd);
+    const dir = ["yes", "no"].includes(r.direction) ? r.direction.toUpperCase() : r.direction;
+    return `<tr><td class="mono">${esc(r.date_time)}</td><td>${esc(dir)}</td><td class="num">${esc(r.score)}/4</td>
+      <td>${r.rule_followed === "Y" ? '<span class="tag yes">Y</span>' : '<span class="tag no">N</span>'}</td>
+      <td class="num ${R < 0 ? "down" : "up"}">${R > 0 ? "+" : ""}${R.toFixed(2)}R</td>
+      <td class="num ${pnl < 0 ? "down" : "up"}">${pnl < 0 ? "−" : "+"}${usd(Math.abs(pnl))}</td>
+      <td class="num">${esc(r.emotion)}</td><td>${esc(r.lesson)}</td></tr>`;
+  }).join("") : '<tr><td colspan="8" class="empty">No trades logged yet.</td></tr>';
+}
+
+async function run() {
+  busy = true; $("run").disabled = true; $("run").textContent = "Checking…"; $("dot").className = "dot warn";
+  try {
+    const r = await fetch(`/api/kalshi/check?sim=${sim}&news_clear=${$("news").checked}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    last = d; clockSkew = d.checked_at - Date.now() / 1000; $("err").hidden = true;
+    drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); drawChart(d);
+    $("dot").className = "dot ok";
+    $("when").textContent = `${d.sim ? "Sim" : "Live · " + d.source} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
+    $("srcBadge").textContent = d.sim ? "SIM" : "LIVE · " + d.source.toUpperCase();
+  } catch (e) {
+    $("err").hidden = false; $("err").textContent = e.message;
+    last = null;
+    $("call").textContent = "NO DATA"; $("call").className = "vcall none"; $("hero").className = "card hero";
+    $("score").textContent = "–"; $("price").textContent = "—"; $("strike").textContent = "—";
+    $("plan").hidden = true; $("takeRow").hidden = true; $("pillars").innerHTML = "";
+    if (chart) { lines.forEach(l => candles.removePriceLine(l)); lines = []; candles.setData([]); candles.setMarkers([]); }
+    $("validIf").hidden = true; $("sideTitle").textContent = "What's missing";
+    $("missing").className = "miss"; $("missing").textContent = "Fresh market data.";
+    $("sub").textContent = "No verdict without fresh data. Default is NO TRADE.";
+    $("dot").className = "dot bad"; $("when").textContent = "Check failed";
+  } finally { busy = false; $("run").disabled = false; $("run").textContent = "Run check"; }
+}
+
+async function post(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.detail || r.statusText);
+  return d;
+}
+
+$("take").addEventListener("click", async () => {
+  $("take").disabled = true;
+  try {
+    const d = await post("/api/kalshi/take", {sim, news_clear: $("news").checked});
+    $("takeMsg").textContent = `Recorded: ${d.ticket.contracts} × ${d.ticket.side.toUpperCase()} at ${cents(d.ticket.price)}. Hold to the close, then settle below.`;
+    drawTicket(d.ticket); drawAccount(d.account);
+  } catch (e) { $("takeMsg").textContent = "Not recorded: " + e.message; run(); }
+});
+
+$("cancel").addEventListener("click", async () => {
+  try { await post("/api/kalshi/cancel"); $("settleMsg").textContent = "Ticket cancelled."; drawTicket(null); run(); }
+  catch (e) { $("settleMsg").textContent = e.message; }
+});
+
+$("settleForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const body = Object.fromEntries(new FormData(ev.target));
+  body.rule_followed = body.rule_followed === "y";
+  $("settleBtn").disabled = true;
+  try {
+    const d = await post("/api/kalshi/settle", body);
+    $("settleMsg").textContent = `Settled ${d.result.toUpperCase()}: ${d.won ? "WON" : "LOST"} ${d.pnl >= 0 ? "+" : "−"}${usd(Math.abs(d.pnl))} (${d.r > 0 ? "+" : ""}${d.r.toFixed(2)}R). Logged.`;
+    ev.target.reset(); drawTicket(null); drawAccount(d.account); drawJournal(d.journal);
+    // tilt gatekeeper: high emotion, a broken rule or a losing streak gets the grounding checks
+    $("ground").hidden = !(+body.emotion >= 4 || !body.rule_followed || d.account.streak >= 1 || d.account.locked);
+    run();
+  } catch (e) { $("settleMsg").textContent = "Not settled: " + e.message; }
+  finally { $("settleBtn").disabled = false; }
+});
+
+(async () => {
+  const c = await (await fetch("/api/config")).json();
+  setSource(c.sim);
+  const a = await (await fetch("/api/account")).json();
+  drawAccount(a.account); drawJournal(a.journal);
+  run();
+})();
+</script>
+</body>
+</html>
