@@ -187,6 +187,37 @@ in a row, until the next local day; stops can only be tightened (`risk.check_sto
 `data/spot/journal.csv` (date/time, direction, score, rule followed, R, P&L, emotional state 1–5, lesson).
 Candles come from Coinbase (5m, 15m, 1H; 4H rolled up from 1H); each request retries 3 times with backoff on 429/5xx, and if Coinbase still fails the candles come from Kraken, then Bitstamp. Spot quotes come from Coinbase, Kraken, Bitstamp and Gemini. The dashboard reuses a live candle set for 60 seconds and shows which exchange it came from.
 
+## S33K3R v2: Kalshi 15-minute mode (paper trading)
+
+`s33k3r/kalshi15/` applies the v2 rules to Kalshi's 15-minute up/down markets (BTC now: `KXBTC15M`). Each
+window asks whether BTC settles at or above the strike when the window ends; you buy YES or NO, a contract pays
+$1 or $0, and the stake is the whole risk (no stop-loss). The verdict is **BUY YES**, **BUY NO** or **NO TRADE**.
+It never places orders. Mac steps for beginners: [KALSHI-15M-MAC.md](KALSHI-15M-MAC.md).
+
+```bash
+python -m s33k3r.kalshi15 serve              # dashboard: Kalshi page at /, spot at /spot (add --sim for a demo)
+python -m s33k3r.kalshi15 check --news-clear # verdict card for the window open now (--sim, --json)
+python -m s33k3r.kalshi15 take --news-clear  # re-check; on BUY, record one paper ticket
+python -m s33k3r.kalshi15 settle --emotion 2 --lesson "..."   # after the close: Kalshi's result → journal
+python -m s33k3r.kalshi15 status | cancel
+```
+
+The side is where price sits against the strike (at or above → YES, below → NO). All four must pass:
+
+| Pillar | Exact rule |
+|---|---|
+| 1. HTF trend | the spot engine's 1H/4H rule (structure, 4H not against, right side of the 1H 50 / 4H 200 EMA) points the same way as the side |
+| 2. Strike buffer | price at least 1 × 1-minute ATR from the strike on the side's side; closer is no man's land |
+| 3. Momentum (1–5m) | closed 1m candles: the last 5 minutes moved ≥ ½ × 1m ATR away from the strike, the last minute gave back no more than half of it, 1m RSI(14) within 20–80 |
+| 4. Edge & sanity | engine chance − Kalshi ask − fee ≥ 3¢ per contract; ask ≤ 90¢; 1–14 minutes left; exchanges within 0.10%; data fresh; macro news cleared |
+
+The engine's chance is v1's settlement model (`model.fair_prob_yes`: driftless random walk with 1m volatility,
+the final-minute average). Sizing: as many contracts as fit in 1% of equity ($10 on $1,000) including Kalshi's
+fee, `round_up(0.07 × C × P × (1−P))`. One paper ticket at a time; settling logs P&L and R = P&L ÷ stake into the
+same `data/spot/journal.csv`, so Kalshi and spot share one account, the −2% daily lock and the 2-losses lock.
+Strike comes from Kalshi (`floor_strike`); if it isn't posted yet the close of the minute before the window is
+used and shown as estimated. Other assets (ETH, gold…) plug in by adding an entry to `kalshi15/assets.py`.
+
 ## Run it 24/7, retrain weekly
 
 ```bash

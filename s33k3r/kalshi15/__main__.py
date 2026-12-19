@@ -1,0 +1,153 @@
+"""S33K3R v2 · Kalshi 15-minute mode command line (paper trading only, never places orders).
+
+    python -m s33k3r.kalshi15 check [--news-clear] [--sim] [--json]   # verdict card for the window open now
+    python -m s33k3r.kalshi15 take  [--news-clear] [--sim]            # re-check; on BUY, record a paper ticket
+    python -m s33k3r.kalshi15 settle --emotion 2 --lesson "..." [--result yes|no] [--rule-followed y]
+    python -m s33k3r.kalshi15 cancel                                   # drop a ticket you didn't take (window still open)
+    python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
+    python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+
+import httpx
+
+from ..spot import __main__ as spot_cli
+from ..spot import data as spot_data
+from ..spot import journal
+from ..spot.risk import RiskRuleError
+from . import assets, card, data, market, paper
+from .verdict import KVerdict, evaluate
+
+
+def _verdict(a) -> tuple[KVerdict | None, dict]:
+    st = journal.state()
+    if st["locked"]:
+        return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), st
+    try:
+        d = data.simulated(asset=a.asset) if a.sim else asyncio.run(data.fetch_all(asset=a.asset))
+    except (spot_data.CandleError, data.KalshiError) as e:
+        print(f"No data ({e}). Check the connection and try again, or add --sim for a demo.", file=sys.stderr)
+        return None, st
+    return evaluate(d, st["risk_cfg"], news_clear=a.news_clear), st
+
+
+def _check(a) -> int:
+    v, st = _verdict(a)
+    if v is None:
+        return 1
+    if a.json:
+        print(json.dumps({"call": v.call, "score": v.score, "price": v.price, "missing": v.missing,
+                          "wait_for": v.wait_for, "plan": v.plan, "lock_reason": v.lock_reason,
+                          "pillars": [{"name": p.name, "passed": p.passed, "reason": p.reason} for p in v.pillars]},
+                         indent=2, default=str))
+        return 0
+    if a.sim:
+        print("(SIMULATED market: for trying the command, not a real read)\n")
+    print(card.render(v, st, assets.get(a.asset).name))
+    t = paper.ticket()
+    if t:
+        print(f"\nOpen paper ticket: {t['contracts']} × {t['side'].upper()} on {t['ticker']} (settle it after the close)")
+    return 0
+
+
+def _take(a) -> int:
+    v, st = _verdict(a)
+    if v is None:
+        return 1
+    print(card.render(v, st, assets.get(a.asset).name))
+    t = paper.take(v, sim=a.sim)
+    print(f"\nPaper ticket recorded: {t['contracts']} × {t['side'].upper()} on {t['ticker']} at "
+          f"{t['price'] * 100:.0f}¢, cost ${t['cost']:.2f}. Settle after "
+          f"{time.strftime('%H:%M', time.localtime(t['close_ts']))}: python -m s33k3r.kalshi15 settle ...")
+    return 0
+
+
+async def _kalshi_result(ticker: str) -> str | None:
+    async with httpx.AsyncClient(timeout=12) as http:
+        return market.result(await market.market(http, ticker))
+
+
+def _settle(a) -> int:
+    t = paper.ticket()
+    if not t:
+        raise RiskRuleError("no open paper ticket")
+    res = a.result
+    if not res:
+        if t.get("sim"):
+            raise RiskRuleError("simulated ticket: pass --result yes or --result no")
+        res = asyncio.run(_kalshi_result(t["ticker"]))
+        if not res:
+            print("Kalshi hasn't posted the result yet (it can take a minute or two after the close). "
+                  "Try again, or pass --result yes|no.", file=sys.stderr)
+            return 1
+    out = paper.settle(res, a.rule_followed.lower().startswith("y"), a.emotion, a.lesson)
+    r = out["row"]
+    print(f"Window settled {res.upper()}: you {'WON' if out['won'] else 'LOST'} {out['pnl']:+.2f} ({out['r']:+.2f}R)")
+    print("Logged: " + " | ".join(str(r[k]) for k in journal.FIELDS))
+    st = journal.state()
+    if st["locked"]:
+        print(f"\nSESSION LOCKED — STEP AWAY ({st['lock_reason']})")
+    return 0
+
+
+def _cancel(_a) -> int:
+    t = paper.cancel()
+    print(f"Cancelled the paper ticket on {t['ticker']}.")
+    return 0
+
+
+def _status(a) -> int:
+    spot_cli._status(a)
+    t = paper.ticket()
+    if t:
+        print(f"\nOpen paper ticket: {t['contracts']} × {t['side'].upper()} on {t['ticker']} at {t['price'] * 100:.0f}¢ "
+              f"(cost ${t['cost']:.2f}), window closes {time.strftime('%H:%M', time.localtime(t['close_ts']))}")
+    return 0
+
+
+def _serve(a) -> int:
+    from ..spot.web import serve
+    serve(a.host, a.port, a.sim)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m s33k3r.kalshi15",
+                                 description="S33K3R v2 Kalshi 15-minute check (paper only, never places orders)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, hlp in (("check", "verdict card for the window open now"),
+                      ("take", "re-check and, on BUY YES / BUY NO, record a paper ticket")):
+        c = sub.add_parser(name, help=hlp)
+        c.add_argument("--news-clear", action="store_true", help="you checked: no major macro news before the close")
+        c.add_argument("--sim", action="store_true", help="simulated market (offline demo)")
+        c.add_argument("--asset", default=assets.DEFAULT, choices=list(assets.ASSETS))
+        if name == "check":
+            c.add_argument("--json", action="store_true")
+    s = sub.add_parser("settle", help="log the open ticket's result to the journal")
+    s.add_argument("--result", choices=["yes", "no"], help="how the window settled (default: ask Kalshi)")
+    s.add_argument("--rule-followed", default="y")
+    s.add_argument("--emotion", type=int, required=True, help="emotional state 1 (calm) – 5 (tilted)")
+    s.add_argument("--lesson", required=True)
+    sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
+    sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    w = sub.add_parser("serve", help="open the dashboard (http://127.0.0.1:8000)")
+    w.add_argument("--port", type=int, default=8000)
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--sim", action="store_true")
+    a = ap.parse_args(argv)
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "serve": _serve}
+    try:
+        return cmds[a.cmd](a)
+    except (RiskRuleError, ValueError) as e:
+        print(f"Refused: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

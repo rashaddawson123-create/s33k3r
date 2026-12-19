@@ -1,7 +1,7 @@
 """Paper-trade journal (CSV) and the session state worked out from it.
 
 Each reported outcome is one row:
-Date/Time | Direction | Confluence Score | Rule Followed | R-Multiple | P&L $ | Emotional State (1–5) | Lesson
+Date/Time | Direction (long/short, or Kalshi yes/no) | Confluence Score | Rule Followed | R-Multiple | P&L $ | Emotional State (1–5) | Lesson
 
 The day is the computer's local calendar day. Today's P&L and today's losing streak decide the lock,
 so a new day starts unlocked. Equity = starting balance + every P&L logged so far.
@@ -67,11 +67,15 @@ def state(now: datetime | None = None, path: Path | None = None) -> dict:
                                    max_consec_losses=int(acct["max_consec_losses"]))}
 
 
+DIRECTIONS = ("long", "short", "yes", "no")   # spot long/short, Kalshi YES/NO
+
+
 def log(direction: str, score: int, rule_followed: bool, r_multiple: float, emotion: int, lesson: str,
-        now: datetime | None = None, path: Path | None = None) -> dict:
-    """Append one outcome. P&L = R × the 1R dollar amount at today's starting equity."""
-    if direction not in ("long", "short"):
-        raise ValueError("direction must be long or short")
+        now: datetime | None = None, path: Path | None = None, pnl_usd: float | None = None) -> dict:
+    """Append one outcome. Spot: P&L = R × the 1R dollar amount at today's starting equity.
+    Kalshi passes its real P&L (`pnl_usd`) with R = P&L ÷ stake, since the stake can be a little under 1R."""
+    if direction not in DIRECTIONS:
+        raise ValueError("direction must be long, short, yes or no")
     if not 0 <= score <= 4:
         raise ValueError("confluence score is 0–4")
     if not 1 <= emotion <= 5:
@@ -80,7 +84,7 @@ def log(direction: str, score: int, rule_followed: bool, r_multiple: float, emot
     st = state(now, path)
     row = {"date_time": now.strftime("%Y-%m-%d %H:%M"), "direction": direction, "score": score,
            "rule_followed": "Y" if rule_followed else "N", "r_multiple": f"{r_multiple:.2f}",
-           "pnl_usd": f"{r_multiple * st['cfg'].risk_usd:.2f}", "emotion": emotion, "lesson": lesson.strip()}
+           "pnl_usd": f"{r_multiple * st['cfg'].risk_usd if pnl_usd is None else pnl_usd:.2f}", "emotion": emotion, "lesson": lesson.strip()}
     d = path or folder()
     d.mkdir(parents=True, exist_ok=True)
     p = d / "journal.csv"

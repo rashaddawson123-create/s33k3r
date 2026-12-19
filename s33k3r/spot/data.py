@@ -26,7 +26,6 @@ NEED = {300: 300, 900: 300, 3600: 1000}
 RETRIES = 3               # attempts per request on 429 / 5xx / network errors
 BACKOFF = 0.6             # seconds before the 2nd attempt, doubled after that
 KRAKEN = "https://api.kraken.com/0/public/OHLC"
-BITSTAMP = "https://www.bitstamp.net/api/v2/ohlc/btcusd/"
 
 
 class CandleError(RuntimeError):
@@ -75,9 +74,9 @@ async def coinbase_set(http: httpx.AsyncClient) -> dict:
     return {"m5": m5, "m15": m15, "h1": h1, "h4": prices.aggregate([dict(b) for b in h1], 14400)}
 
 
-async def kraken_candles(http: httpx.AsyncClient, minutes: int) -> list[dict]:
-    """Kraken's last 720 XBT/USD candles (the newest one still forming)."""
-    r = await _get(http, KRAKEN, {"pair": "XBTUSD", "interval": minutes})
+async def kraken_candles(http: httpx.AsyncClient, minutes: int, pair: str = "XBTUSD") -> list[dict]:
+    """Kraken's last 720 candles for `pair` (the newest one still forming)."""
+    r = await _get(http, KRAKEN, {"pair": pair, "interval": minutes})
     j = r.json()
     if j.get("error"):
         raise CandleError(f"Kraken: {', '.join(j['error'])}")
@@ -91,8 +90,8 @@ async def kraken_set(http: httpx.AsyncClient) -> dict:
             "h1": await kraken_candles(http, 60), "h4": await kraken_candles(http, 240)}
 
 
-async def bitstamp_candles(http: httpx.AsyncClient, step: int) -> list[dict]:
-    r = await _get(http, BITSTAMP, {"step": step, "limit": 1000})
+async def bitstamp_candles(http: httpx.AsyncClient, step: int, pair: str = "btcusd", limit: int = 1000) -> list[dict]:
+    r = await _get(http, f"https://www.bitstamp.net/api/v2/ohlc/{pair}/", {"step": step, "limit": limit})
     return [prices._bar(b["timestamp"], b["open"], b["high"], b["low"], b["close"], b["volume"])
             for b in r.json()["data"]["ohlc"]]
 
