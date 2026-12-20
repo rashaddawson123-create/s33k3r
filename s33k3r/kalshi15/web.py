@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import assets, data, market, paper
+from . import assets, calibration, data, market, paper
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
@@ -48,6 +48,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
             await asyncio.sleep(BACKGROUND_SECONDS)
             try:
                 await auto_settle()
+                await calibration.resolve(market.fetch_result)
             except Exception:  # noqa: BLE001  never let the loop die; the next pass tries again
                 pass
 
@@ -61,7 +62,10 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         if st["locked"]:
             return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), None
         d = await load(sim, asset)
-        return evaluate(d, st["risk_cfg"], news_clear=news_clear), d
+        v = evaluate(d, st["risk_cfg"], news_clear=news_clear)
+        if not sim:
+            calibration.record(v.plan, v.call, v.score)      # live checks only: for the calibration chart
+        return v, d
 
     @app.get("/api/kalshi/check")
     async def kalshi_check(sim: bool = sim_default, news_clear: bool = False, asset: str = assets.DEFAULT):
@@ -89,6 +93,10 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         except RiskRuleError as e:
             raise HTTPException(409, str(e))
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
+
+    @app.get("/api/kalshi/calibration")
+    def kalshi_calibration():
+        return calibration.summary()
 
     @app.get("/api/kalshi/ticket")
     async def kalshi_ticket():

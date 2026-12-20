@@ -5,6 +5,7 @@
     python -m s33k3r.kalshi15 settle --emotion 2 --lesson "..." [--result yes|no] [--rule-followed y]
     python -m s33k3r.kalshi15 cancel                                   # drop a ticket you didn't take (window still open)
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
+    python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import assets, card, data, market, paper
+from . import assets, calibration, card, data, market, paper
 from .verdict import KVerdict, evaluate
 
 
@@ -47,7 +48,10 @@ def _verdict(a) -> tuple[KVerdict | None, dict]:
     except (spot_data.CandleError, data.KalshiError) as e:
         print(f"No data ({e}). Check the connection and try again, or add --sim for a demo.", file=sys.stderr)
         return None, st
-    return evaluate(d, st["risk_cfg"], news_clear=a.news_clear), st
+    v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear)
+    if not a.sim:
+        calibration.record(v.plan, v.call, v.score)
+    return v, st
 
 
 def _check(a) -> int:
@@ -120,6 +124,29 @@ def _status(a) -> int:
     return 0
 
 
+def _print_calib(label: str, sc: dict) -> None:
+    if not sc["n"]:
+        print(f"{label}: nothing settled yet")
+        return
+    print(f"{label}: {sc['n']} checks, Brier {sc['brier']:.3f} (0.25 = coin flip, lower is better)")
+    for b in sc["bins"]:
+        print(f"   said {b['lo']:.0%}–{b['hi']:.0%}: avg {b['predicted']:.0%}, won {b['actual']:.0%} ({b['n']})")
+
+
+def _calibration(_a) -> int:
+    try:
+        n = asyncio.run(calibration.resolve(market.fetch_result))
+    except Exception:  # noqa: BLE001
+        n = 0
+    s = calibration.summary()
+    w = s["watched"]
+    print(f"Watched windows settled: {w['windows']} (+{n} just looked up, {w['pending']} waiting)")
+    _print_calib("Engine", w["engine"])
+    _print_calib("Kalshi price", w["market"])
+    _print_calib("Your paper tickets", s["tickets"])
+    return 0
+
+
 def _serve(a) -> int:
     from ..spot.web import serve
     serve(a.host, a.port, a.sim)
@@ -145,12 +172,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lesson", required=True)
     sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    sub.add_parser("calibration", help="does the engine's 70% win 70% of the time? (live checks + your tickets)")
     w = sub.add_parser("serve", help="open the dashboard (http://127.0.0.1:8000)")
     w.add_argument("--port", type=int, default=8000)
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:

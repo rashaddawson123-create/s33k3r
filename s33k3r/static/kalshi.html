@@ -119,7 +119,13 @@
     <div id="stats"><div class="empty">No trades logged yet.</div></div>
   </section>
 
-  <!-- 6. open ticket + journal -->
+  <!-- 6. calibration -->
+  <section class="card" aria-label="Calibration">
+    <div class="title-row"><h2>Calibration</h2><span class="note">When the engine says 70%, does that side win about 70% of the time? Dots on the dashed line = honest odds.</span></div>
+    <div id="calib"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 7. open ticket + journal -->
   <section class="card" aria-label="Paper ticket and journal">
     <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Live tickets are logged automatically once Kalshi posts the result (usually a minute or two after the close); you can also settle by hand.</span></div>
     <div id="autoMsg" class="valid" hidden style="margin-bottom:12px"></div>
@@ -155,6 +161,7 @@
 
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/static/journal.js"></script>
+<script src="/static/calib.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const usd = (x, d = 2) => x == null ? "—" : "$" + Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
@@ -298,6 +305,10 @@ function drawTicket(t) {
 }
 
 function drawJournal(rows) { Journal.rows(rows); }
+async function loadCalib() {
+  try { Calib.draw($("calib"), await (await fetch("/api/kalshi/calibration")).json()); }
+  catch (e) { $("calib").innerHTML = '<div class="empty">Calibration unavailable.</div>'; }
+}
 const showGround = (emotion, ruleOk, a) => { $("ground").hidden = !(emotion >= 4 || !ruleOk || a.streak >= 1 || a.locked); };
 Journal.init({tbody: $("journal"), stats: $("stats"), onChange: d => d.account && drawAccount(d.account),
               onNotes: (emotion, ruleOk, d) => showGround(emotion, ruleOk, d.account)});
@@ -375,6 +386,7 @@ $("settleForm").addEventListener("submit", async ev => {
   const c = await (await fetch("/api/config")).json();
   setSource(c.sim);
   await Journal.load();
+  loadCalib(); setInterval(loadCalib, 120000);
   run();
 })();
 </script>
