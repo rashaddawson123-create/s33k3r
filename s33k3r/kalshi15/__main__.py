@@ -15,7 +15,6 @@ import json
 import sys
 import time
 
-import httpx
 
 from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
@@ -25,7 +24,21 @@ from . import assets, card, data, market, paper
 from .verdict import KVerdict, evaluate
 
 
+def _auto_settle() -> None:
+    """Log a finished live ticket once Kalshi has posted its result, so the P&L and the lock count now."""
+    try:
+        out = asyncio.run(paper.settle_due(market.fetch_result))
+    except Exception:  # noqa: BLE001
+        return
+    if out:
+        print(f"Auto-logged your paper ticket on {out['ticket']['ticker']}: window settled "
+              f"{out['row']['result'].upper()}, you {'WON' if out['won'] else 'LOST'} {out['pnl']:+.2f} ({out['r']:+.2f}R).\n"
+              "Add your emotion and lesson: python -m s33k3r.spot journal (then --notes N --emotion .. --lesson ..)\n")
+
+
 def _verdict(a) -> tuple[KVerdict | None, dict]:
+    if not getattr(a, "sim", False):
+        _auto_settle()
     st = journal.state()
     if st["locked"]:
         return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), st
@@ -68,11 +81,6 @@ def _take(a) -> int:
     return 0
 
 
-async def _kalshi_result(ticker: str) -> str | None:
-    async with httpx.AsyncClient(timeout=12) as http:
-        return market.result(await market.market(http, ticker))
-
-
 def _settle(a) -> int:
     t = paper.ticket()
     if not t:
@@ -81,7 +89,7 @@ def _settle(a) -> int:
     if not res:
         if t.get("sim"):
             raise RiskRuleError("simulated ticket: pass --result yes or --result no")
-        res = asyncio.run(_kalshi_result(t["ticker"]))
+        res = asyncio.run(market.fetch_result(t["ticker"]))
         if not res:
             print("Kalshi hasn't posted the result yet (it can take a minute or two after the close). "
                   "Try again, or pass --result yes|no.", file=sys.stderr)
@@ -103,6 +111,7 @@ def _cancel(_a) -> int:
 
 
 def _status(a) -> int:
+    _auto_settle()
     spot_cli._status(a)
     t = paper.ticket()
     if t:

@@ -2,6 +2,7 @@
 shows both pages: Kalshi at `/` (default) and spot at `/spot`. Paper only: no route can place an order."""
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -13,6 +14,7 @@ from . import assets, data, market, paper
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
+BACKGROUND_SECONDS = 30   # while the server runs: auto-settle a finished live ticket this often, page open or not
 
 
 def verdict_json(v: KVerdict) -> dict:
@@ -35,6 +37,25 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         except Exception as e:  # every exchange failed, or Kalshi didn't answer
             raise HTTPException(503, f"Couldn't load live data ({e}). Try again in a minute, or switch to Sim.")
 
+    async def auto_settle() -> dict | None:
+        """Log a finished live ticket as soon as Kalshi posts its result (before the lock is read)."""
+        out = await paper.settle_due(market.fetch_result)
+        return {"won": out["won"], "pnl": out["pnl"], "r": out["r"], "result": out["row"]["result"],
+                "ticker": out["ticket"]["ticker"]} if out else None
+
+    async def background():
+        while True:
+            await asyncio.sleep(BACKGROUND_SECONDS)
+            try:
+                await auto_settle()
+            except Exception:  # noqa: BLE001  never let the loop die; the next pass tries again
+                pass
+
+    def start_background():
+        app.state.k15_task = asyncio.get_running_loop().create_task(background())
+
+    app.router.on_startup.append(start_background)
+
     async def check(sim: bool, news_clear: bool, asset: str) -> tuple[KVerdict, dict | None]:
         st = journal.state()
         if st["locked"]:
@@ -48,13 +69,15 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
             a = assets.get(asset)
         except ValueError as e:
             raise HTTPException(400, str(e))
+        settled = await auto_settle()
         v, d = await check(sim, news_clear, a.key)
         sb = v.pillars[1].data if len(v.pillars) > 1 else {}
         buffer = {"up": sb["strike"] + sb["atr_1m"], "down": sb["strike"] - sb["atr_1m"]} if sb.get("atr_1m") else None
         return {"buffer": buffer, "verdict": verdict_json(v), "candles": _bars(d["m1"][-CHART_BARS:]) if d else [],
                 "asset": {"key": a.key, "name": a.name, "series": a.series}, "sim": sim,
                 "source": "Simulated" if sim else (d or {}).get("source", ""), "checked_at": time.time(),
-                "account": account_json(), "ticket": paper.ticket()}
+                "account": account_json(), "ticket": paper.ticket(), "auto_settled": settled,
+                **({"journal": journal_json(), "stats": journal.stats()} if settled else {})}
 
     @app.post("/api/kalshi/take")
     async def kalshi_take(body: dict = Body(default={})):
@@ -68,8 +91,9 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
 
     @app.get("/api/kalshi/ticket")
-    def kalshi_ticket():
-        return {"ticket": paper.ticket(), "account": account_json()}
+    async def kalshi_ticket():
+        settled = await auto_settle()
+        return {"ticket": paper.ticket(), "account": account_json(), "auto_settled": settled}
 
     @app.post("/api/kalshi/settle")
     async def kalshi_settle(body: dict = Body(...)):

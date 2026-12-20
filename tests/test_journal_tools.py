@@ -94,3 +94,61 @@ def test_cli_journal_list_and_delete(capsys):
     assert spot_main(["journal", "--delete", "1"]) == 2                     # needs a reason
     assert spot_main(["journal", "--delete", "1", "--reason", "test entry"]) == 0
     assert journal.rows() == []
+
+
+# ------------------------------------------------------------ auto-logging settled Kalshi tickets
+def _ticket(tmp_path, sim=False, close_ts=1000.0):
+    import json
+    t = {"ticker": "KXBTC15M-T", "side": "yes", "price": 0.6, "contracts": 16, "fee": 0.17, "cost": 9.77,
+         "payout": 16.0, "prob_win": 0.71, "edge": 0.09, "strike": 100000, "score": 4, "close_ts": close_ts,
+         "opened_ts": close_ts - 400, "sim": sim}
+    (tmp_path / "kalshi_ticket.json").write_text(json.dumps(t))
+    return t
+
+
+def test_settle_due_logs_kalshi_result_itself(tmp_path):
+    import asyncio
+    from s33k3r.kalshi15 import paper
+    _ticket(tmp_path)
+
+    async def posted(_t):
+        return "yes"
+
+    async def not_yet(_t):
+        return None
+
+    async def broken(_t):
+        raise OSError("down")
+
+    now = datetime(2026, 12, 19, 10, 0).timestamp()
+    assert asyncio.run(paper.settle_due(posted, now=999)) is None            # window still open
+    assert asyncio.run(paper.settle_due(not_yet, now=now)) is None and paper.ticket()
+    assert asyncio.run(paper.settle_due(broken, now=now)) is None and paper.ticket()
+    out = asyncio.run(paper.settle_due(posted, now=now))
+    assert out["won"] and out["pnl"] == 6.23 and paper.ticket() is None
+    r = journal.rows()[0]
+    assert r["source"] == "kalshi-auto" and r["emotion"] == "" and r["result"] == "yes"
+    assert r["ticker"] == "KXBTC15M-T" and float(r["prob_win"]) == 0.71
+    assert journal.stats()["notes_to_add"] == 1
+
+
+def test_settle_due_leaves_sim_tickets_alone(tmp_path):
+    import asyncio
+    from s33k3r.kalshi15 import paper
+    _ticket(tmp_path, sim=True)
+
+    async def posted(_t):
+        return "no"
+    assert asyncio.run(paper.settle_due(posted, now=5000)) is None and paper.ticket()
+
+
+def test_dashboard_check_auto_settles(tmp_path, monkeypatch):
+    _ticket(tmp_path, close_ts=datetime(2026, 12, 19, 10, 0).timestamp())
+
+    async def posted(_t, http=None):
+        return "no"
+    monkeypatch.setattr("s33k3r.kalshi15.web.market.fetch_result", posted)
+    c = TestClient(web.create_app(sim=True))
+    d = c.get("/api/kalshi/check?sim=true").json()
+    assert d["auto_settled"]["won"] is False and d["ticket"] is None
+    assert d["journal"][0]["source"] == "kalshi-auto" and d["account"]["streak"] == 1

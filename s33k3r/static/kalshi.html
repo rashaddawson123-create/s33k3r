@@ -121,7 +121,8 @@
 
   <!-- 6. open ticket + journal -->
   <section class="card" aria-label="Paper ticket and journal">
-    <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Settle it after the window closes; the result goes into the journal.</span></div>
+    <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Live tickets are logged automatically once Kalshi posts the result (usually a minute or two after the close); you can also settle by hand.</span></div>
+    <div id="autoMsg" class="valid" hidden style="margin-bottom:12px"></div>
     <div id="tix" class="tix">No open paper ticket. When the verdict is BUY YES or BUY NO, press <b>Take paper trade</b>.</div>
     <form class="log" id="settleForm" hidden style="margin-top:14px">
       <label>How it settled<select name="result"><option value="">Ask Kalshi</option><option value="yes">YES</option><option value="no">NO</option></select></label>
@@ -309,6 +310,13 @@ async function run() {
     if (!r.ok) throw new Error(d.detail || r.statusText);
     last = d; clockSkew = d.checked_at - Date.now() / 1000; $("err").hidden = true;
     drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); drawChart(d);
+    if (d.auto_settled) {
+      const a = d.auto_settled;
+      Journal.apply(d);
+      $("autoMsg").hidden = false;
+      $("autoMsg").innerHTML = `Auto-logged: <b>${esc(a.ticker)}</b> settled ${a.result.toUpperCase()}, you <b>${a.won ? "WON" : "LOST"}</b> ${a.pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.pnl))} (${a.r > 0 ? "+" : ""}${a.r.toFixed(2)}R). Press <b>Add notes</b> in the journal for your emotion and lesson.`;
+      if (!a.won) showGround(1, true, d.account);
+    }
     $("dot").className = "dot ok";
     $("when").textContent = `${d.sim ? "Sim" : "Live · " + d.source} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
     $("srcBadge").textContent = d.sim ? "SIM" : "LIVE · " + d.source.toUpperCase();
