@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import assets, calibration, data, market, paper
+from . import alerts, assets, calibration, data, market, paper
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
@@ -65,6 +65,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         v = evaluate(d, st["risk_cfg"], news_clear=news_clear)
         if not sim:
             calibration.record(v.plan, v.call, v.score)      # live checks only: for the calibration chart
+            await alerts.notify_buy(v)                       # phone alert, only on a live 4/4, once per window
         return v, d
 
     @app.get("/api/kalshi/check")
@@ -93,6 +94,24 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         except RiskRuleError as e:
             raise HTTPException(409, str(e))
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
+
+    @app.get("/api/kalshi/alerts")
+    def kalshi_alerts():
+        s = alerts.settings()
+        return {"on": s["on"], "topic": s["topic"], "server": s["server"]}
+
+    @app.post("/api/kalshi/alerts/test")
+    async def kalshi_alerts_test():
+        if not alerts.settings()["topic"]:
+            raise HTTPException(409, "alerts aren't set up: run python -m s33k3r.kalshi15 alerts --setup")
+        try:
+            ok = await alerts.send("S33K3R test", "Test alert from your S33K3R dashboard. Paper only.", priority="default",
+                                   tags="white_check_mark")
+        except httpx.HTTPError as e:
+            raise HTTPException(503, f"ntfy didn't answer ({e})")
+        if not ok:
+            raise HTTPException(503, "ntfy refused the message")
+        return {"sent": True}
 
     @app.get("/api/kalshi/backtest")
     def kalshi_backtest():

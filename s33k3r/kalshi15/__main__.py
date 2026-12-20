@@ -7,6 +7,8 @@
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
     python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
     python -m s33k3r.kalshi15 backtest [--days 30] [--no-download]     # would the rules have made money?
+    python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
+    python -m s33k3r.kalshi15 watch [--news-clear]                     # check every 20s without the browser
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
 """
 from __future__ import annotations
@@ -17,12 +19,11 @@ import json
 import sys
 import time
 
-
 from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import assets, calibration, card, data, market, paper
+from . import alerts, assets, calibration, card, data, market, paper
 from .verdict import KVerdict, evaluate
 
 
@@ -52,6 +53,11 @@ def _verdict(a) -> tuple[KVerdict | None, dict]:
     v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear)
     if not a.sim:
         calibration.record(v.plan, v.call, v.score)
+        try:
+            if asyncio.run(alerts.notify_buy(v)):
+                print("(4/4: phone alert sent)\n")
+        except Exception:  # noqa: BLE001  an alert problem never blocks the verdict
+            pass
     return v, st
 
 
@@ -172,6 +178,59 @@ def _backtest(a) -> int:
     return 0
 
 
+def _alerts(a) -> int:
+    if a.setup or a.topic:
+        s = alerts.setup(a.topic, a.server)
+        print(f"Alerts on. Your private topic: {s['topic']}\n\n"
+              "On your phone:\n  1. Install the free 'ntfy' app (App Store or Google Play).\n"
+              f"  2. Tap + (Subscribe to topic), type  {s['topic']}  and tap Subscribe.\n"
+              "  3. Back here, run:  python -m s33k3r.kalshi15 alerts --test\n\n"
+              "Keep the topic name to yourself: anyone who knows it can read the alerts.")
+    elif a.off:
+        alerts.turn_off()
+        print("Alerts off. Turn them back on with --setup (a new topic) or --topic NAME (keep yours).")
+    elif a.test:
+        s = alerts.settings()
+        if not s["topic"]:
+            raise RiskRuleError("alerts aren't set up yet: run  python -m s33k3r.kalshi15 alerts --setup")
+        ok = asyncio.run(alerts.send("S33K3R test", "Test alert: if you can read this, 4/4 alerts will reach you. "
+                                     "Paper only.", priority="default", tags="white_check_mark"))
+        print("Test alert sent. Check your phone." if ok else "ntfy refused the message. Check the topic name.")
+        return 0 if ok else 1
+    else:
+        s = alerts.settings()
+        print(f"Alerts {'ON' if s['on'] else 'OFF'}" + (f" · topic {s['topic']} on {s['server']}" if s["topic"] else
+                                                       " · not set up (run with --setup)"))
+    return 0
+
+
+def _watch(a) -> int:
+    """Check every N seconds without the browser: auto-log finished tickets, alert on 4/4. Ctrl+C stops."""
+    s = alerts.settings()
+    print(f"Watching {assets.get(a.asset).name} Kalshi 15m windows every {a.every}s (paper only). "
+          f"Phone alerts: {'ON' if s['on'] else 'OFF (run alerts --setup)'}. Ctrl+C to stop.")
+    if not a.news_clear:
+        print("Note: without --news-clear pillar 4 always fails, so there will be no 4/4 and no alerts.")
+    else:
+        print("You said the macro calendar is clear. Re-start without --news-clear before CPI/FOMC/jobs days.")
+    try:
+        while True:
+            v, st = _verdict(a)
+            stamp = time.strftime("%H:%M:%S")
+            if v is None:
+                print(f"{stamp}  no data, retrying")
+            elif v.call == "SESSION LOCKED":
+                print(f"{stamp}  SESSION LOCKED — STEP AWAY ({v.lock_reason}). Stopping.")
+                return 0
+            else:
+                left = f"{v.plan['secs_left'] / 60:.1f}m left" if v.plan else ""
+                print(f"{stamp}  {v.call:<9} {v.score}/4  {left}  {'' if v.call.startswith('BUY') else v.missing[:90]}")
+            time.sleep(a.every)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 0
+
+
 def _serve(a) -> int:
     from ..spot.web import serve
     serve(a.host, a.port, a.sim)
@@ -197,6 +256,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lesson", required=True)
     sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    al = sub.add_parser("alerts", help="phone alerts on 4/4 only (free ntfy app)")
+    al.add_argument("--setup", action="store_true", help="make a private topic name and turn alerts on")
+    al.add_argument("--topic", help="use this topic name instead of a random one")
+    al.add_argument("--server", help=f"ntfy server (default {alerts.DEFAULT_SERVER})")
+    al.add_argument("--test", action="store_true", help="send a test notification")
+    al.add_argument("--off", action="store_true", help="stop sending alerts")
+    wt = sub.add_parser("watch", help="keep checking without the browser; alert on 4/4; auto-log tickets")
+    wt.add_argument("--news-clear", action="store_true", help="you checked: no major macro news while this runs")
+    wt.add_argument("--every", type=int, default=20, help="seconds between checks (default 20)")
+    wt.add_argument("--asset", default=assets.DEFAULT, choices=list(assets.ASSETS))
+    wt.set_defaults(sim=False)
     b = sub.add_parser("backtest", help="replay the 4 pillars and the 3¢ edge rule on past windows")
     b.add_argument("--days", type=float, default=30, help="how many days of windows (default 30)")
     b.add_argument("--no-download", action="store_true", help="use only what's already downloaded")
@@ -207,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "watch": _watch, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:
