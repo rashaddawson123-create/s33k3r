@@ -264,7 +264,9 @@ def progress(label: str, done: int, total: int) -> None:
 
 
 async def run(days: float, quotes: bool = True, transport=None, db_path=None,
-              now: float | None = None) -> dict:
+              now: float | None = None, warmup: float = 7200) -> dict:
+    """`warmup` = extra seconds of price candles before the first window (the Kalshi backtest asks for
+    ~42 days so the 1H 50 EMA / 4H 200 EMA trend rule has the same history the live check has)."""
     now = now or time.time()
     since, until = now - days * 86400, now
     db = connect(db_path)
@@ -342,7 +344,7 @@ async def run(days: float, quotes: bool = True, transport=None, db_path=None,
         # Only fetch prices for the stretch that actually has Kalshi windows (with --all or a long
         # --days, the market may be younger than the range asked for).
         first = db.execute("SELECT MIN(open_ts) FROM hist_windows WHERE close_ts>=?", [since]).fetchone()[0]
-        start = max(since, first) - 7200 if first else since - 7200   # 2h extra for volatility lookback
+        start = (max(since, first) if first else since) - warmup   # extra history for volatility / trend lookback
         if first and first > since + 86400:
             print(f"  Kalshi's history for {config.SERIES} starts "
                   f"{datetime.fromtimestamp(first):%b %d, %Y}; downloading prices from there.")

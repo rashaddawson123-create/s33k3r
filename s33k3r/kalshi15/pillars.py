@@ -38,8 +38,9 @@ def _k(side: str) -> int:
     return 1 if side == "yes" else -1
 
 
-def htf(side: str, h1: list[dict], h4: list[dict], price: float) -> Pillar:
-    base = SP.htf_trend(h1, h4, price)
+def htf(side: str, h1: list[dict], h4: list[dict], price: float, ctx: dict | None = None) -> Pillar:
+    """`ctx` = a precomputed `spot.pillars.htf_context` (the backtest passes one per hour)."""
+    base = SP.htf_from(ctx, price) if ctx is not None else SP.htf_trend(h1, h4, price)
     trend = base.data.get("direction")
     want = "long" if side == "yes" else "short"
     if not base.passed:

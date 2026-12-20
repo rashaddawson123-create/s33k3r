@@ -6,6 +6,7 @@
     python -m s33k3r.kalshi15 cancel                                   # drop a ticket you didn't take (window still open)
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
     python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
+    python -m s33k3r.kalshi15 backtest [--days 30] [--no-download]     # would the rules have made money?
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
 """
 from __future__ import annotations
@@ -147,6 +148,30 @@ def _calibration(_a) -> int:
     return 0
 
 
+def _backtest(a) -> int:
+    from .. import config, history
+    from . import backtest
+    if not a.no_download:
+        print("Downloading settled Kalshi windows, their prices and ~6 weeks of BTC candles (first run: several "
+              "minutes; later runs only fetch what's new)…")
+        try:
+            asyncio.run(history.run(a.days, quotes=True, warmup=backtest.H1_BARS * 3600 + 86400))
+        except Exception as e:  # noqa: BLE001
+            print(f"Download stopped ({e}). Replaying whatever is already saved.", file=sys.stderr)
+    if not config.DB_PATH.exists():
+        print("No history saved yet: run without --no-download first.", file=sys.stderr)
+        return 1
+
+    def progress(i, n):
+        print(f"\r  replaying windows: {i}/{n}", end="", file=sys.stderr, flush=True)
+    rep = backtest.run(days=a.days, budget=a.budget, min_h1=backtest.MIN_H1, progress=progress)
+    print("\r", end="", file=sys.stderr)
+    path = backtest.save(rep)
+    print(backtest.render(rep))
+    print(f"\nSaved to {path} (the dashboard's Backtest panel shows it).")
+    return 0
+
+
 def _serve(a) -> int:
     from ..spot.web import serve
     serve(a.host, a.port, a.sim)
@@ -172,13 +197,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lesson", required=True)
     sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    b = sub.add_parser("backtest", help="replay the 4 pillars and the 3¢ edge rule on past windows")
+    b.add_argument("--days", type=float, default=30, help="how many days of windows (default 30)")
+    b.add_argument("--no-download", action="store_true", help="use only what's already downloaded")
+    b.add_argument("--budget", type=float, default=10.0, help="$ per ticket (default 10 = 1%% of $1,000)")
     sub.add_parser("calibration", help="does the engine's 70% win 70% of the time? (live checks + your tickets)")
     w = sub.add_parser("serve", help="open the dashboard (http://127.0.0.1:8000)")
     w.add_argument("--port", type=int, default=8000)
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:

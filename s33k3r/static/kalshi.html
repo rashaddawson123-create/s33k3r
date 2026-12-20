@@ -125,7 +125,13 @@
     <div id="calib"><div class="empty">Loading…</div></div>
   </section>
 
-  <!-- 7. open ticket + journal -->
+  <!-- 7. backtest -->
+  <section class="card" aria-label="Backtest">
+    <div class="title-row"><h2>Backtest</h2><span class="note" id="btWhen">Would these rules have made money on past windows?</span></div>
+    <div id="bt"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 8. open ticket + journal -->
   <section class="card" aria-label="Paper ticket and journal">
     <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Live tickets are logged automatically once Kalshi posts the result (usually a minute or two after the close); you can also settle by hand.</span></div>
     <div id="autoMsg" class="valid" hidden style="margin-bottom:12px"></div>
@@ -305,6 +311,26 @@ function drawTicket(t) {
 }
 
 function drawJournal(rows) { Journal.rows(rows); }
+async function loadBacktest() {
+  let rep = null;
+  try { rep = (await (await fetch("/api/kalshi/backtest")).json()).report; } catch (e) { /* shown as empty */ }
+  if (!rep) {
+    $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 30</span>, then reload this page.</div>`;
+    return;
+  }
+  const m = x => x == null ? "—" : `${x < 0 ? "−" : "+"}$${Math.abs(x).toFixed(2)}`;
+  const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: "short", day: "numeric"});
+  $("btWhen").textContent = `${rep.windows} windows, ${day(rep.first)} – ${day(rep.last)} · $${rep.budget} per ticket · ran ${new Date(rep.ran_at * 1000).toLocaleString()}`;
+  const rows = rep.strategies.map(s => !s.trades ? `<tr><td>${esc(s.name)}</td><td class="num">0</td><td colspan="6"></td></tr>` :
+    `<tr${s.live ? ' style="background:rgba(155,135,255,.08)"' : ""}><td>${esc(s.name)}${s.live ? ' <span class="tag watch">LIVE RULES</span>' : ""}</td>
+     <td class="num">${s.trades}</td><td class="num">${pct(s.win_rate)}</td><td class="num">${cents(s.avg_price)}</td>
+     <td class="num ${s.pnl < 0 ? "down" : "up"}">${m(s.pnl)}</td><td class="num">${m(s.pnl_per_trade)}</td>
+     <td class="num">${m(s.ci_low)} … ${m(s.ci_high)}</td><td class="num">$${s.max_drawdown.toFixed(2)}</td></tr>`).join("");
+  $("bt").innerHTML = `<div class="tbl"><table><thead><tr><th>Rule</th><th class="num">Tickets</th><th class="num">Won</th><th class="num">Avg ask</th>
+    <th class="num">P&amp;L</th><th class="num">Per ticket</th><th class="num">95% range per ticket</th><th class="num">Max drawdown</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <ul class="how" style="margin-top:12px">${rep.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>
+    <p class="note">Not modelled: real fills (quotes are 1-minute closes), Kalshi's settlement index (exchange candles stand in), news days (all count as clear), the daily and 2-loss locks. Real results will likely be worse.</p>`;
+}
 async function loadCalib() {
   try { Calib.draw($("calib"), await (await fetch("/api/kalshi/calibration")).json()); }
   catch (e) { $("calib").innerHTML = '<div class="empty">Calibration unavailable.</div>'; }
@@ -386,7 +412,7 @@ $("settleForm").addEventListener("submit", async ev => {
   const c = await (await fetch("/api/config")).json();
   setSource(c.sim);
   await Journal.load();
-  loadCalib(); setInterval(loadCalib, 120000);
+  loadCalib(); setInterval(loadCalib, 120000); loadBacktest();
   run();
 })();
 </script>

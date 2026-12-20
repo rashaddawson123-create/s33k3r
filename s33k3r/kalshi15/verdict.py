@@ -34,8 +34,10 @@ class KVerdict:
 
 
 def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | None = None,
-             locked: bool = False, lock_reason: str = "", budget: float | None = None) -> KVerdict:
-    """`budget` = most dollars one paper ticket may cost (default: 1% of equity, i.e. $10 on $1,000)."""
+             locked: bool = False, lock_reason: str = "", budget: float | None = None,
+             htf_ctx: dict | None = None) -> KVerdict:
+    """`budget` = most dollars one paper ticket may cost (default: 1% of equity, i.e. $10 on $1,000).
+    `htf_ctx` = precomputed 1H/4H context (backtest speed-up; live checks leave it None)."""
     if locked:
         return KVerdict("SESSION LOCKED", lock_reason=lock_reason)
     now = now or d.get("now") or time.time()
@@ -63,7 +65,7 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
     atr1 = SP.atr(m1)
     data_age = now - (m1[-1]["t"] + 60) if m1 else 1e9
 
-    ps = [K.htf(side, SP.closed(d["h1"], 3600, now), SP.closed(d["h4"], 14400, now), price),
+    ps = [K.htf(side, SP.closed(d["h1"], 3600, now), SP.closed(d["h4"], 14400, now), price, htf_ctx),
           K.strike_buffer(side, price, strike, atr1),
           K.momentum(side, m1, atr1),
           K.edge(side, prob_win, ask, size, edge, secs_left, quotes, data_age, news_clear)]

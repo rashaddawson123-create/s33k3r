@@ -94,6 +94,11 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
             raise HTTPException(409, str(e))
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
 
+    @app.get("/api/kalshi/backtest")
+    def kalshi_backtest():
+        from . import backtest
+        return {"report": backtest.saved()}
+
     @app.get("/api/kalshi/calibration")
     def kalshi_calibration():
         return calibration.summary()
