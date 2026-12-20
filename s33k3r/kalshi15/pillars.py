@@ -10,7 +10,8 @@ The side is set by where price sits against the strike: at or above → YES, bel
 3. Momentum       on closed 1m candles: the last 5 minutes moved at least ½ × 1m ATR away from the strike,
                   the last minute gave back no more than half of that, and 1m RSI(14) isn't extreme.
 4. Edge & sanity  engine chance − Kalshi ask − fee ≥ 3¢ per contract; ask ≤ 90¢; 1–14 minutes left;
-                  at least 1 contract fits the budget; exchanges agree; data fresh; macro news cleared.
+                  at least 1 contract fits the budget; exchanges agree; data fresh; no scheduled release or
+                  volatility jump (news.py); macro news cleared by you.
 """
 from __future__ import annotations
 
@@ -94,17 +95,18 @@ def momentum(side: str, m1: list[dict], atr1: float | None) -> Pillar:
 
 
 def edge(side: str, prob_win: float, ask: float | None, size: dict, edge_val: float | None, secs_left: float,
-         quotes: dict[str, float], data_age: float, news_clear: bool) -> Pillar:
+         quotes: dict[str, float], data_age: float, news_clear: bool, news_block: str | None = None,
+         min_edge: float = MIN_EDGE) -> Pillar:
     spread = (max(quotes.values()) - min(quotes.values())) / statistics.median(quotes.values()) * 100 \
         if len(quotes) >= 2 else None
     data = {"prob_win": prob_win, "ask": ask, "edge": edge_val, "spread_pct": spread, "data_age": data_age}
     S = side.upper()
     if ask is None:
         return Pillar(NAMES[3], False, f"nobody is selling {S} right now", f"a {S} ask on Kalshi", data)
-    need_ask = prob_win - MIN_EDGE - 0.02          # rough: fee on one contract is ≤ 2¢
-    if edge_val is None or edge_val < MIN_EDGE:
+    need_ask = prob_win - min_edge - 0.02          # rough: fee on one contract is ≤ 2¢
+    if edge_val is None or edge_val < min_edge:
         return Pillar(NAMES[3], False, f"no edge: engine {prob_win:.0%} vs Kalshi {S} {ask * 100:.0f}¢ "
-                      f"→ {(edge_val or 0) * 100:+.1f}¢ after fees (needs +{MIN_EDGE * 100:.0f}¢)",
+                      f"→ {(edge_val or 0) * 100:+.1f}¢ after fees (needs +{min_edge * 100:.0f}¢)",
                       f"{S} ask at or under {max(need_ask, 0.01) * 100:.0f}¢" if need_ask > 0.01 else "a bigger move away from the strike",
                       data)
     if ask > MAX_PRICE:
@@ -124,6 +126,8 @@ def edge(side: str, prob_win: float, ask: float | None, size: dict, edge_val: fl
                       f"spread back under {MAX_SPREAD_PCT}%", data)
     if data_age > MAX_DATA_AGE:
         return Pillar(NAMES[3], False, f"price data is {data_age / 60:.0f} min old", "fresh data", data)
+    if news_block:
+        return Pillar(NAMES[3], False, f"skipped: {news_block}", "the next window after it", data)
     if not news_clear:
         return Pillar(NAMES[3], False, f"edge +{edge_val * 100:.1f}¢ OK, but macro calendar not confirmed clear",
                       "confirm no CPI/FOMC/NFP etc. before this window closes (tick the news box / --news-clear)", data)

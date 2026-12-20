@@ -13,7 +13,10 @@ from ..model import fair_prob_yes, sigma_from_closes
 from ..spot import pillars as SP
 from ..spot.pillars import Pillar
 from ..spot.risk import RiskConfig
+from . import news
 from . import pillars as K
+from .calibration import market_yes
+from .settings import blend
 from .risk import FEE_RATE, contracts_for, edge_per_contract
 
 
@@ -35,9 +38,12 @@ class KVerdict:
 
 def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | None = None,
              locked: bool = False, lock_reason: str = "", budget: float | None = None,
-             htf_ctx: dict | None = None) -> KVerdict:
+             htf_ctx: dict | None = None, engine_weight: float = 1.0, events: list | None = None,
+             news_filter: bool = True, min_edge: float = K.MIN_EDGE) -> KVerdict:
     """`budget` = most dollars one paper ticket may cost (default: 1% of equity, i.e. $10 on $1,000).
-    `htf_ctx` = precomputed 1H/4H context (backtest speed-up; live checks leave it None)."""
+    `htf_ctx` = precomputed 1H/4H context (backtest speed-up; live checks leave it None).
+    `engine_weight` = how much the engine counts against Kalshi's price (settings.py; 1.0 = engine only).
+    `events` = extra scheduled events (news.extra_events); `news_filter` False turns the automatic skip off."""
     if locked:
         return KVerdict("SESSION LOCKED", lock_reason=lock_reason)
     now = now or d.get("now") or time.time()
@@ -56,7 +62,9 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
     side = "yes" if not strike or price >= strike else "no"
     secs_left = m["close_ts"] - now
     sigma = max(sigma_from_closes([b["c"] for b in m1[-61:]]) or 0, config.SIGMA_FLOOR)
-    prob_yes = fair_prob_yes(price, strike, sigma, secs_left) if strike else 0.5
+    engine_yes = fair_prob_yes(price, strike, sigma, secs_left) if strike else 0.5
+    mkt_yes = market_yes(m.get("yes_ask"), m.get("no_ask"))
+    prob_yes = blend(engine_yes, mkt_yes, engine_weight)
     prob_win = prob_yes if side == "yes" else 1 - prob_yes
     ask = m.get(f"{side}_ask")
     budget = cfg.risk_usd if budget is None else min(budget, cfg.risk_usd)
@@ -68,8 +76,10 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
     ps = [K.htf(side, SP.closed(d["h1"], 3600, now), SP.closed(d["h4"], 14400, now), price, htf_ctx),
           K.strike_buffer(side, price, strike, atr1),
           K.momentum(side, m1, atr1),
-          K.edge(side, prob_win, ask, size, edge, secs_left, quotes, data_age, news_clear)]
+          K.edge(side, prob_win, ask, size, edge, secs_left, quotes, data_age, news_clear,
+                 news.blocked(m["open_ts"], m["close_ts"], m1, events) if news_filter else None, min_edge)]
     plan = {"ticker": m["ticker"], "side": side, "price": ask, **size, "prob_yes": prob_yes, "prob_win": prob_win,
+            "engine_yes": engine_yes, "market_yes": mkt_yes, "engine_weight": engine_weight,
             "edge": edge, "strike": strike, "strike_estimated": bool(m.get("strike_estimated")),
             "secs_left": secs_left, "open_ts": m["open_ts"], "close_ts": m["close_ts"],
             "yes_ask": m.get("yes_ask"), "no_ask": m.get("no_ask"), "sigma": sigma, "budget": budget}
