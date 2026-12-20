@@ -2,6 +2,7 @@
 shows both pages: Kalshi at `/` (default) and spot at `/spot`. Paper only: no route can place an order."""
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -9,10 +10,11 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import assets, data, market, paper
+from . import alerts, assets, calibration, data, market, paper
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
+BACKGROUND_SECONDS = 30   # while the server runs: auto-settle a finished live ticket this often, page open or not
 
 
 def verdict_json(v: KVerdict) -> dict:
@@ -26,7 +28,7 @@ def _bars(bars: list[dict]) -> list[dict]:
     return [{"time": int(b["t"]), "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]} for b in bars]
 
 
-def register(app: FastAPI, sim_default: bool, account_json) -> None:
+def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> None:
     async def load(sim: bool, asset: str) -> dict:
         if sim:
             return data.simulated(asset=asset)
@@ -35,12 +37,36 @@ def register(app: FastAPI, sim_default: bool, account_json) -> None:
         except Exception as e:  # every exchange failed, or Kalshi didn't answer
             raise HTTPException(503, f"Couldn't load live data ({e}). Try again in a minute, or switch to Sim.")
 
+    async def auto_settle() -> dict | None:
+        """Log a finished live ticket as soon as Kalshi posts its result (before the lock is read)."""
+        out = await paper.settle_due(market.fetch_result)
+        return {"won": out["won"], "pnl": out["pnl"], "r": out["r"], "result": out["row"]["result"],
+                "ticker": out["ticket"]["ticker"]} if out else None
+
+    async def background():
+        while True:
+            await asyncio.sleep(BACKGROUND_SECONDS)
+            try:
+                await auto_settle()
+                await calibration.resolve(market.fetch_result)
+            except Exception:  # noqa: BLE001  never let the loop die; the next pass tries again
+                pass
+
+    def start_background():
+        app.state.k15_task = asyncio.get_running_loop().create_task(background())
+
+    app.router.on_startup.append(start_background)
+
     async def check(sim: bool, news_clear: bool, asset: str) -> tuple[KVerdict, dict | None]:
         st = journal.state()
         if st["locked"]:
             return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), None
         d = await load(sim, asset)
-        return evaluate(d, st["risk_cfg"], news_clear=news_clear), d
+        v = evaluate(d, st["risk_cfg"], news_clear=news_clear)
+        if not sim:
+            calibration.record(v.plan, v.call, v.score)      # live checks only: for the calibration chart
+            await alerts.notify_buy(v)                       # phone alert, only on a live 4/4, once per window
+        return v, d
 
     @app.get("/api/kalshi/check")
     async def kalshi_check(sim: bool = sim_default, news_clear: bool = False, asset: str = assets.DEFAULT):
@@ -48,13 +74,15 @@ def register(app: FastAPI, sim_default: bool, account_json) -> None:
             a = assets.get(asset)
         except ValueError as e:
             raise HTTPException(400, str(e))
+        settled = await auto_settle()
         v, d = await check(sim, news_clear, a.key)
         sb = v.pillars[1].data if len(v.pillars) > 1 else {}
         buffer = {"up": sb["strike"] + sb["atr_1m"], "down": sb["strike"] - sb["atr_1m"]} if sb.get("atr_1m") else None
         return {"buffer": buffer, "verdict": verdict_json(v), "candles": _bars(d["m1"][-CHART_BARS:]) if d else [],
                 "asset": {"key": a.key, "name": a.name, "series": a.series}, "sim": sim,
                 "source": "Simulated" if sim else (d or {}).get("source", ""), "checked_at": time.time(),
-                "account": account_json(), "ticket": paper.ticket()}
+                "account": account_json(), "ticket": paper.ticket(), "auto_settled": settled,
+                **({"journal": journal_json(), "stats": journal.stats()} if settled else {})}
 
     @app.post("/api/kalshi/take")
     async def kalshi_take(body: dict = Body(default={})):
@@ -67,9 +95,37 @@ def register(app: FastAPI, sim_default: bool, account_json) -> None:
             raise HTTPException(409, str(e))
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
 
+    @app.get("/api/kalshi/alerts")
+    def kalshi_alerts():
+        s = alerts.settings()
+        return {"on": s["on"], "topic": s["topic"], "server": s["server"]}
+
+    @app.post("/api/kalshi/alerts/test")
+    async def kalshi_alerts_test():
+        if not alerts.settings()["topic"]:
+            raise HTTPException(409, "alerts aren't set up: run python -m s33k3r.kalshi15 alerts --setup")
+        try:
+            ok = await alerts.send("S33K3R test", "Test alert from your S33K3R dashboard. Paper only.", priority="default",
+                                   tags="white_check_mark")
+        except httpx.HTTPError as e:
+            raise HTTPException(503, f"ntfy didn't answer ({e})")
+        if not ok:
+            raise HTTPException(503, "ntfy refused the message")
+        return {"sent": True}
+
+    @app.get("/api/kalshi/backtest")
+    def kalshi_backtest():
+        from . import backtest
+        return {"report": backtest.saved()}
+
+    @app.get("/api/kalshi/calibration")
+    def kalshi_calibration():
+        return calibration.summary()
+
     @app.get("/api/kalshi/ticket")
-    def kalshi_ticket():
-        return {"ticket": paper.ticket(), "account": account_json()}
+    async def kalshi_ticket():
+        settled = await auto_settle()
+        return {"ticket": paper.ticket(), "account": account_json(), "auto_settled": settled}
 
     @app.post("/api/kalshi/settle")
     async def kalshi_settle(body: dict = Body(...)):
@@ -97,7 +153,7 @@ def register(app: FastAPI, sim_default: bool, account_json) -> None:
             raise HTTPException(409, str(e))
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e) or "fill in every field")
-        return {**out, "result": res, "account": account_json(), "journal": journal.rows()[::-1]}
+        return {**out, "result": res, "account": account_json(), "journal": journal_json(), "stats": journal.stats()}
 
     @app.post("/api/kalshi/cancel")
     def kalshi_cancel():

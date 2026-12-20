@@ -3,6 +3,9 @@
     take    record the BUY YES / BUY NO the engine just gave (refused on NO TRADE, when locked, or when a
             ticket is already open: one setup at a time, no stacking, no revenge trades)
     settle  after the window closes: Kalshi's result (or the one you type) → P&L, R = P&L ÷ stake → journal
+    auto    `settle_due`: once Kalshi posts a live ticket's result, log it straight away (the dashboard and
+            `watch` call this every few seconds), so the P&L and the lock count at once; emotion and lesson
+            are added afterwards as "notes to add"
     cancel  drop a ticket you didn't actually take, only while its window is still open
 
 The ticket sits next to the journal (data/spot/kalshi_ticket.json). Nothing is ever sent to Kalshi.
@@ -58,9 +61,10 @@ def cancel(now: float | None = None, path: Path | None = None) -> dict:
     return t
 
 
-def settle(result: str, rule_followed: bool, emotion: int, lesson: str, now: float | None = None,
-           path: Path | None = None) -> dict:
-    """Log the open ticket's outcome. `result` is how the window settled: 'yes' or 'no'."""
+def settle(result: str, rule_followed: bool, emotion: int | None, lesson: str, now: float | None = None,
+           path: Path | None = None, auto: bool = False) -> dict:
+    """Log the open ticket's outcome. `result` is how the window settled: 'yes' or 'no'.
+    `auto` = the app is logging Kalshi's posted result itself (emotion and lesson come later)."""
     t = ticket(path)
     if not t:
         raise RiskRuleError("no open paper ticket")
@@ -70,11 +74,30 @@ def settle(result: str, rule_followed: bool, emotion: int, lesson: str, now: flo
     result = result.lower()
     if result not in ("yes", "no"):
         raise ValueError("result must be yes or no")
-    if not str(lesson).strip():
+    if not auto and not str(lesson).strip():
         raise ValueError("write a one-sentence lesson")
     won = result == t["side"]
     pnl, r = settle_pnl(won, t["contracts"], t["cost"])
-    row = journal.log(t["side"], t["score"], rule_followed, r, emotion, lesson,
-                      now=datetime.fromtimestamp(now), path=path, pnl_usd=pnl)
+    row = journal.log(t["side"], t["score"], rule_followed, r, None if auto else emotion, "" if auto else lesson,
+                      now=datetime.fromtimestamp(now), path=path, pnl_usd=pnl,
+                      source="kalshi-auto" if auto else "kalshi", ticker=t["ticker"], prob_win=t.get("prob_win"),
+                      result=result)
     _path(path).unlink()
     return {"row": row, "won": won, "pnl": pnl, "r": r, "ticket": t}
+
+
+async def settle_due(fetch_result, now: float | None = None, path: Path | None = None) -> dict | None:
+    """If the open ticket is a live one whose window has closed and Kalshi has posted the result, log it.
+    `fetch_result(ticker)` is an async function returning 'yes', 'no' or None (not posted yet).
+    Simulated tickets are left for you to settle by hand. Returns what `settle` returns, or None."""
+    t = ticket(path)
+    now = now or time.time()
+    if not t or t.get("sim") or now < t["close_ts"]:
+        return None
+    try:
+        res = await fetch_result(t["ticker"])
+    except Exception:  # noqa: BLE001  Kalshi didn't answer: try again on the next check
+        return None
+    if res not in ("yes", "no") or ticket(path) != t:       # not posted yet, or settled by hand meanwhile
+        return None
+    return settle(res, True, None, "", now=now, path=path, auto=True)

@@ -41,6 +41,11 @@ def account_json() -> dict:
             "locked": st["locked"], "lock_reason": st["lock_reason"]}
 
 
+def journal_json() -> list[dict]:
+    """Journal rows newest first, each with its position in the file (for delete / add notes)."""
+    return [{**r, "index": i} for i, r in enumerate(journal.rows())][::-1]
+
+
 def verdict_json(v: Verdict) -> dict:
     return {"call": v.call, "score": v.score, "price": v.price, "missing": v.missing, "wait_for": v.wait_for,
             "lock_reason": v.lock_reason, "plan": v.plan, "size": v.size,
@@ -105,7 +110,7 @@ def create_app(sim: bool = False) -> FastAPI:
         return {"sim": sim}
 
     from ..kalshi15.web import register
-    register(app, sim, account_json)
+    register(app, sim, account_json, journal_json)
 
     @app.get("/api/check")
     async def check(sim: bool = sim, news_clear: bool = False):
@@ -124,7 +129,28 @@ def create_app(sim: bool = False) -> FastAPI:
 
     @app.get("/api/account")
     def account():
-        return {"account": account_json(), "journal": journal.rows()[::-1]}
+        return {"account": account_json(), "journal": journal_json(), "stats": journal.stats()}
+
+    def _row_call(fn, body: dict):
+        try:
+            return fn()
+        except RiskRuleError as e:
+            raise HTTPException(409, str(e))
+        except (TypeError, ValueError, KeyError) as e:
+            raise HTTPException(400, str(e) or "fill in every field")
+
+    @app.post("/api/journal/delete")
+    def delete_row(body: dict = Body(...)):
+        row = _row_call(lambda: journal.delete(int(body["index"]), str(body["date_time"]),
+                                               str(body.get("reason", ""))), body)
+        return {"deleted": row, "account": account_json(), "journal": journal_json(), "stats": journal.stats()}
+
+    @app.post("/api/journal/notes")
+    def add_notes(body: dict = Body(...)):
+        rf = body.get("rule_followed")
+        row = _row_call(lambda: journal.annotate(int(body["index"]), str(body["date_time"]), int(body["emotion"]),
+                                                 str(body.get("lesson", "")), None if rf is None else bool(rf)), body)
+        return {"row": row, "account": account_json(), "journal": journal_json(), "stats": journal.stats()}
 
     @app.post("/api/journal")
     def log_result(body: dict = Body(...)):
@@ -136,7 +162,7 @@ def create_app(sim: bool = False) -> FastAPI:
                               int(body.get("emotion", 0)), str(body.get("lesson", "")))
         except (TypeError, ValueError, RiskRuleError) as e:
             raise HTTPException(400, str(e) or "fill in every field")
-        return {"row": row, "account": account_json(), "journal": journal.rows()[::-1]}
+        return {"row": row, "account": account_json(), "journal": journal_json(), "stats": journal.stats()}
 
     return app
 

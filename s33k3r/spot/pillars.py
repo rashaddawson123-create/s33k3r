@@ -110,13 +110,23 @@ def _side(direction: str) -> int:
 
 
 # ---------------------------------------------------------------------- pillars
-def htf_trend(h1: list[dict], h4: list[dict], price: float) -> Pillar:
+def htf_context(h1: list[dict], h4: list[dict]) -> dict:
+    """The price-independent part of the HTF rule (structures and EMAs). Changes once an hour, so a backtest
+    can work it out once per hour and reuse it."""
     s1, i1 = structure(h1)
     s4, _ = structure(h4)
     c1 = [b["c"] for b in h1]
-    e50 = ema(c1, 50)[-1] if len(c1) >= 50 else None
     c4 = [b["c"] for b in h4]
-    e200 = ema(c4, 200)[-1] if len(c4) >= 200 else None
+    return {"s1": s1, "i1": i1, "s4": s4, "e50": ema(c1, 50)[-1] if len(c1) >= 50 else None,
+            "e200": ema(c4, 200)[-1] if len(c4) >= 200 else None}
+
+
+def htf_trend(h1: list[dict], h4: list[dict], price: float) -> Pillar:
+    return htf_from(htf_context(h1, h4), price)
+
+
+def htf_from(ctx: dict, price: float) -> Pillar:
+    s1, i1, s4, e50, e200 = ctx["s1"], ctx["i1"], ctx["s4"], ctx["e50"], ctx["e200"]
     data = {"structure_1h": s1, "structure_4h": s4, "ema50_1h": e50, "ema200_4h": e200, "direction": None}
     if s1 == "range":
         hi, lo = (i1["highs"] or [None])[-1], (i1["lows"] or [None])[-1]

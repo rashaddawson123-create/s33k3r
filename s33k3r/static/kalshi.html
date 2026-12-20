@@ -111,11 +111,32 @@
       <div><div class="eyebrow">Losing streak</div><b id="streak">—</b><div class="pips" id="pips"></div></div>
     </div>
     <div class="lockbar" id="acctLock" hidden></div>
+    <div class="row-actions" style="margin-top:14px"><span class="note" id="alertState">Phone alerts: …</span>
+      <button class="mini" id="alertTest" type="button" hidden>Send test alert</button></div>
   </section>
 
-  <!-- 5. open ticket + journal -->
+  <!-- 5. stats -->
+  <section class="card" aria-label="Progress and stats">
+    <div class="title-row"><h2>Progress &amp; stats</h2><span class="note">From every row in the paper journal (Kalshi and spot)</span></div>
+    <div id="stats"><div class="empty">No trades logged yet.</div></div>
+  </section>
+
+  <!-- 6. calibration -->
+  <section class="card" aria-label="Calibration">
+    <div class="title-row"><h2>Calibration</h2><span class="note">When the engine says 70%, does that side win about 70% of the time? Dots on the dashed line = honest odds.</span></div>
+    <div id="calib"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 7. backtest -->
+  <section class="card" aria-label="Backtest">
+    <div class="title-row"><h2>Backtest</h2><span class="note" id="btWhen">Would these rules have made money on past windows?</span></div>
+    <div id="bt"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 8. open ticket + journal -->
   <section class="card" aria-label="Paper ticket and journal">
-    <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Settle it after the window closes; the result goes into the journal.</span></div>
+    <div class="title-row"><h2>Paper ticket</h2><span class="note">One ticket at a time. Live tickets are logged automatically once Kalshi posts the result (usually a minute or two after the close); you can also settle by hand.</span></div>
+    <div id="autoMsg" class="valid" hidden style="margin-bottom:12px"></div>
     <div id="tix" class="tix">No open paper ticket. When the verdict is BUY YES or BUY NO, press <b>Take paper trade</b>.</div>
     <form class="log" id="settleForm" hidden style="margin-top:14px">
       <label>How it settled<select name="result"><option value="">Ask Kalshi</option><option value="yes">YES</option><option value="no">NO</option></select></label>
@@ -139,14 +160,16 @@
     <div class="title-row" style="margin-top:20px"><h2>Paper journal</h2><span class="note">Kalshi and spot share one journal and one lock. R = P&amp;L ÷ stake.</span></div>
     <div class="tbl">
       <table>
-        <thead><tr><th>Date / time</th><th>Side</th><th class="num">Score</th><th>Rule</th><th class="num">R</th><th class="num">P&amp;L</th><th class="num">Emotion</th><th>Lesson</th></tr></thead>
-        <tbody id="journal"><tr><td colspan="8" class="empty">No trades logged yet.</td></tr></tbody>
+        <thead><tr><th>Date / time</th><th>Side</th><th class="num">Score</th><th>Rule</th><th class="num">R</th><th class="num">P&amp;L</th><th class="num">Emotion</th><th>Lesson</th><th></th></tr></thead>
+        <tbody id="journal"><tr><td colspan="9" class="empty">No trades logged yet.</td></tr></tbody>
       </table>
     </div>
   </section>
 </main>
 
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/journal.js"></script>
+<script src="/static/calib.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const usd = (x, d = 2) => x == null ? "—" : "$" + Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
@@ -289,17 +312,46 @@ function drawTicket(t) {
   if (t.sim && !$("settleForm").querySelector("[name=result]").value) $("settleForm").querySelector("[name=result]").value = "yes";
 }
 
-function drawJournal(rows) {
-  $("journal").innerHTML = rows.length ? rows.map(r => {
-    const R = parseFloat(r.r_multiple), pnl = parseFloat(r.pnl_usd);
-    const dir = ["yes", "no"].includes(r.direction) ? r.direction.toUpperCase() : r.direction;
-    return `<tr><td class="mono">${esc(r.date_time)}</td><td>${esc(dir)}</td><td class="num">${esc(r.score)}/4</td>
-      <td>${r.rule_followed === "Y" ? '<span class="tag yes">Y</span>' : '<span class="tag no">N</span>'}</td>
-      <td class="num ${R < 0 ? "down" : "up"}">${R > 0 ? "+" : ""}${R.toFixed(2)}R</td>
-      <td class="num ${pnl < 0 ? "down" : "up"}">${pnl < 0 ? "−" : "+"}${usd(Math.abs(pnl))}</td>
-      <td class="num">${esc(r.emotion)}</td><td>${esc(r.lesson)}</td></tr>`;
-  }).join("") : '<tr><td colspan="8" class="empty">No trades logged yet.</td></tr>';
+function drawJournal(rows) { Journal.rows(rows); }
+async function loadAlerts() {
+  try {
+    const a = await (await fetch("/api/kalshi/alerts")).json();
+    $("alertState").innerHTML = a.on ? `Phone alerts <b>ON</b> (ntfy topic <span class="mono">${esc(a.topic)}</span>): one alert per window, only at 4/4, live data only.`
+      : `Phone alerts off. To get a notification only when a window hits 4/4, run <span class="mono">python -m s33k3r.kalshi15 alerts --setup</span> in Terminal.`;
+    $("alertTest").hidden = !a.on;
+  } catch (e) { $("alertState").textContent = ""; }
 }
+$("alertTest").addEventListener("click", async () => {
+  try { await post("/api/kalshi/alerts/test"); $("alertTest").textContent = "Sent: check your phone"; }
+  catch (e) { $("alertTest").textContent = "Failed: " + e.message; }
+});
+async function loadBacktest() {
+  let rep = null;
+  try { rep = (await (await fetch("/api/kalshi/backtest")).json()).report; } catch (e) { /* shown as empty */ }
+  if (!rep) {
+    $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 30</span>, then reload this page.</div>`;
+    return;
+  }
+  const m = x => x == null ? "—" : `${x < 0 ? "−" : "+"}$${Math.abs(x).toFixed(2)}`;
+  const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: "short", day: "numeric"});
+  $("btWhen").textContent = `${rep.windows} windows, ${day(rep.first)} – ${day(rep.last)} · $${rep.budget} per ticket · ran ${new Date(rep.ran_at * 1000).toLocaleString()}`;
+  const rows = rep.strategies.map(s => !s.trades ? `<tr><td>${esc(s.name)}</td><td class="num">0</td><td colspan="6"></td></tr>` :
+    `<tr${s.live ? ' style="background:rgba(155,135,255,.08)"' : ""}><td>${esc(s.name)}${s.live ? ' <span class="tag watch">LIVE RULES</span>' : ""}</td>
+     <td class="num">${s.trades}</td><td class="num">${pct(s.win_rate)}</td><td class="num">${cents(s.avg_price)}</td>
+     <td class="num ${s.pnl < 0 ? "down" : "up"}">${m(s.pnl)}</td><td class="num">${m(s.pnl_per_trade)}</td>
+     <td class="num">${m(s.ci_low)} … ${m(s.ci_high)}</td><td class="num">$${s.max_drawdown.toFixed(2)}</td></tr>`).join("");
+  $("bt").innerHTML = `<div class="tbl"><table><thead><tr><th>Rule</th><th class="num">Tickets</th><th class="num">Won</th><th class="num">Avg ask</th>
+    <th class="num">P&amp;L</th><th class="num">Per ticket</th><th class="num">95% range per ticket</th><th class="num">Max drawdown</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <ul class="how" style="margin-top:12px">${rep.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>
+    <p class="note">Not modelled: real fills (quotes are 1-minute closes), Kalshi's settlement index (exchange candles stand in), news days (all count as clear), the daily and 2-loss locks. Real results will likely be worse.</p>`;
+}
+async function loadCalib() {
+  try { Calib.draw($("calib"), await (await fetch("/api/kalshi/calibration")).json()); }
+  catch (e) { $("calib").innerHTML = '<div class="empty">Calibration unavailable.</div>'; }
+}
+const showGround = (emotion, ruleOk, a) => { $("ground").hidden = !(emotion >= 4 || !ruleOk || a.streak >= 1 || a.locked); };
+Journal.init({tbody: $("journal"), stats: $("stats"), onChange: d => d.account && drawAccount(d.account),
+              onNotes: (emotion, ruleOk, d) => showGround(emotion, ruleOk, d.account)});
 
 async function run() {
   busy = true; $("run").disabled = true; $("run").textContent = "Checking…"; $("dot").className = "dot warn";
@@ -309,6 +361,13 @@ async function run() {
     if (!r.ok) throw new Error(d.detail || r.statusText);
     last = d; clockSkew = d.checked_at - Date.now() / 1000; $("err").hidden = true;
     drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); drawChart(d);
+    if (d.auto_settled) {
+      const a = d.auto_settled;
+      Journal.apply(d);
+      $("autoMsg").hidden = false;
+      $("autoMsg").innerHTML = `Auto-logged: <b>${esc(a.ticker)}</b> settled ${a.result.toUpperCase()}, you <b>${a.won ? "WON" : "LOST"}</b> ${a.pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.pnl))} (${a.r > 0 ? "+" : ""}${a.r.toFixed(2)}R). Press <b>Add notes</b> in the journal for your emotion and lesson.`;
+      if (!a.won) showGround(1, true, d.account);
+    }
     $("dot").className = "dot ok";
     $("when").textContent = `${d.sim ? "Sim" : "Live · " + d.source} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
     $("srcBadge").textContent = d.sim ? "SIM" : "LIVE · " + d.source.toUpperCase();
@@ -355,9 +414,9 @@ $("settleForm").addEventListener("submit", async ev => {
   try {
     const d = await post("/api/kalshi/settle", body);
     $("settleMsg").textContent = `Settled ${d.result.toUpperCase()}: ${d.won ? "WON" : "LOST"} ${d.pnl >= 0 ? "+" : "−"}${usd(Math.abs(d.pnl))} (${d.r > 0 ? "+" : ""}${d.r.toFixed(2)}R). Logged.`;
-    ev.target.reset(); drawTicket(null); drawAccount(d.account); drawJournal(d.journal);
+    ev.target.reset(); drawTicket(null); Journal.apply(d);
     // tilt gatekeeper: high emotion, a broken rule or a losing streak gets the grounding checks
-    $("ground").hidden = !(+body.emotion >= 4 || !body.rule_followed || d.account.streak >= 1 || d.account.locked);
+    showGround(+body.emotion, body.rule_followed, d.account);
     run();
   } catch (e) { $("settleMsg").textContent = "Not settled: " + e.message; }
   finally { $("settleBtn").disabled = false; }
@@ -366,8 +425,8 @@ $("settleForm").addEventListener("submit", async ev => {
 (async () => {
   const c = await (await fetch("/api/config")).json();
   setSource(c.sim);
-  const a = await (await fetch("/api/account")).json();
-  drawAccount(a.account); drawJournal(a.journal);
+  await Journal.load();
+  loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts();
   run();
 })();
 </script>
