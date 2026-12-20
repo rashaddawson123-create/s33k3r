@@ -59,9 +59,74 @@ If there's no internet, or you just want to see how it works, start it on fake d
 3. On BUY, the boxes say exactly what to buy (for example `16 × YES @ 60¢`), what it costs (that is the
    most you can lose), and what you get if it wins. Press **Take paper trade** to record it. Nothing is sent to
    Kalshi.
-4. After the window closes, go to **Paper ticket**, leave "How it settled" on **Ask Kalshi** (or pick YES/NO
-   yourself), choose your emotion from 1 to 5, write a one-sentence lesson and press **Settle & log**.
+4. After the window closes, you don't have to do anything: once Kalshi posts the result (usually a minute or
+   two after the close) the app logs the win or loss in the journal by itself, marked **AUTO**. Then press
+   **Add notes** on that row, pick your emotion from 1 to 5 and write a one-sentence lesson. (You can still
+   settle by hand under **Paper ticket**; simulated tickets always need that.)
 5. Two losses in a row, or $20 down on the day, locks the session until tomorrow: **SESSION LOCKED, STEP AWAY**.
+
+## The journal
+
+- **Progress & stats** shows your win rate, average R, how well you follow the rules, and how many profitable
+  trades (with the rules followed) you have toward 100.
+- **Delete** removes a row you typed in by mistake, such as a test entry. It asks why, and keeps a copy in
+  `data/spot/journal_deleted.csv`. Rows that came from a Kalshi ticket can't be deleted, and a loss from today
+  can't be deleted while the session is locked.
+- From Terminal: `python -m s33k3r.spot journal` lists the rows with numbers, and
+  `python -m s33k3r.spot journal --delete 1 --reason "test entry"` deletes row 1.
+
+## Calibration
+
+The **Calibration** chart answers: when the engine says 70%, does that side win about 70% of the time? It fills
+in by itself while the page runs on **Live** (one dot per range of chances; dots on the dashed line mean the
+odds are honest). It also shows Kalshi's own price at the same moments. If Kalshi is as accurate as the
+engine, the engine's "edge" is probably noise. Give it at least 200 settled windows before reading much into
+it. From Terminal: `python -m s33k3r.kalshi15 calibration`.
+
+## Backtest: would these rules have made money?
+
+```bash
+cd ~/s33k3r
+source .venv/bin/activate
+python -m s33k3r.kalshi15 backtest --days 30
+```
+
+The first run downloads 30 days of settled Kalshi windows, their prices, and about 6 weeks of BTC candles, so it
+takes several minutes. Later runs only fetch what's new (add `--no-download` to skip the download). It prints a
+table and saves it so the dashboard's **Backtest** panel shows it after you reload the page.
+
+How to read it: the **edge ≥3¢** row is the live rules. The **95% range** column matters most. If that range
+includes $0, the rules can't be told apart from luck yet. The rows above and below show what other edge
+rules would have done, and whether pillars 1–3 help. The backtest assumes you always got the quoted price
+and that there was never news, so real results will likely be worse.
+
+## Phone alerts (only at 4/4)
+
+Alerts use **ntfy**, a free app with no account.
+
+1. Install **ntfy** on your phone (App Store or Google Play).
+2. On the Mac:
+
+   ```bash
+   cd ~/s33k3r
+   source .venv/bin/activate
+   python -m s33k3r.kalshi15 alerts --setup
+   ```
+
+   It prints a private topic name such as `s33k3r-3f9a1c2b7d10`.
+3. In the ntfy app, tap **+**, type that topic name and tap **Subscribe**.
+4. Test it: `python -m s33k3r.kalshi15 alerts --test`. Your phone should buzz.
+
+From then on you get one notification per window, only when all 4 pillars pass on live data, while the
+dashboard is open. To get alerts without keeping the browser open, run this instead of `serve`:
+
+```bash
+python -m s33k3r.kalshi15 watch --news-clear
+```
+
+Only use `--news-clear` on days you've checked the calendar (no CPI, FOMC or jobs report). An alert is a
+nudge to look, not an order: open the page, check again, and skip it if the window is almost over. Turn
+alerts off with `python -m s33k3r.kalshi15 alerts --off`.
 
 ## The same thing from Terminal (optional)
 
