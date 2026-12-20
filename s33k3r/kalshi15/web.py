@@ -26,7 +26,7 @@ def _bars(bars: list[dict]) -> list[dict]:
     return [{"time": int(b["t"]), "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]} for b in bars]
 
 
-def register(app: FastAPI, sim_default: bool, account_json) -> None:
+def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> None:
     async def load(sim: bool, asset: str) -> dict:
         if sim:
             return data.simulated(asset=asset)
@@ -97,7 +97,7 @@ def register(app: FastAPI, sim_default: bool, account_json) -> None:
             raise HTTPException(409, str(e))
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e) or "fill in every field")
-        return {**out, "result": res, "account": account_json(), "journal": journal.rows()[::-1]}
+        return {**out, "result": res, "account": account_json(), "journal": journal_json(), "stats": journal.stats()}
 
     @app.post("/api/kalshi/cancel")
     def kalshi_cancel():

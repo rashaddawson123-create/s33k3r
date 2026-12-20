@@ -41,3 +41,14 @@ def result(m: dict | None) -> str | None:
     """'yes' or 'no' once Kalshi has settled the window, else None."""
     r = (m or {}).get("result") or ""
     return r.lower() if r.lower() in ("yes", "no") else None
+
+
+async def fetch_result(ticker: str, http: httpx.AsyncClient | None = None) -> str | None:
+    """'yes' / 'no' once Kalshi has posted how `ticker` settled, else None. Read-only."""
+    own = http is None
+    http = http or httpx.AsyncClient(timeout=12, headers={"User-Agent": "s33k3r-kalshi15/0.1 (paper)"})
+    try:
+        return result(await market(http, ticker))
+    finally:
+        if own:
+            await http.aclose()

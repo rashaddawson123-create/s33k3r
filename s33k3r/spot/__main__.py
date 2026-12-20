@@ -3,6 +3,9 @@
     python -m s33k3r.spot check [--news-clear] [--sim] [--json]
     python -m s33k3r.spot result --direction long --score 4 --r -1 --rule-followed y --emotion 2 --lesson "..."
     python -m s33k3r.spot status
+    python -m s33k3r.spot journal                       # numbered rows + stats (win rate, avg R, progress)
+    python -m s33k3r.spot journal --delete 3 --reason "test entry"   # remove a typed-in row
+    python -m s33k3r.spot journal --notes 5 --emotion 2 --lesson "..."  # add notes to an auto-logged ticket
     python -m s33k3r.spot account --balance 1000 --risk-pct 1.0 --daily-loss-pct 2.0
     python -m s33k3r.spot serve [--port 8000] [--sim]      # web dashboard on http://127.0.0.1:8000
 """
@@ -65,6 +68,39 @@ def _status(_a) -> int:
     return 0
 
 
+def _pct(x):
+    return "—" if x is None else f"{x:.0%}"
+
+
+def _journal(a) -> int:
+    rs = journal.rows()
+    if a.delete:
+        r = journal.delete(a.delete - 1, rs[a.delete - 1]["date_time"] if 0 < a.delete <= len(rs) else "", a.reason or "")
+        print(f"Deleted row {a.delete}: {r['date_time']} {r['direction']} {r['r_multiple']}R (kept in journal_deleted.csv)")
+        rs = journal.rows()
+    elif a.notes:
+        if a.emotion is None or not a.lesson:
+            raise ValueError("--notes needs --emotion 1-5 and --lesson")
+        journal.annotate(a.notes - 1, rs[a.notes - 1]["date_time"] if 0 < a.notes <= len(rs) else "", a.emotion,
+                         a.lesson, None if a.rule_followed is None else a.rule_followed.lower().startswith("y"))
+        print(f"Notes added to row {a.notes}.")
+        rs = journal.rows()
+    if not rs:
+        print("The journal is empty.")
+    for i, r in enumerate(rs, 1):
+        tag = {"kalshi-auto": " [auto]", "kalshi": " [ticket]"}.get(r["source"], "")
+        notes = r["lesson"] if str(r["emotion"]).strip() else "(notes to add)"
+        print(f"{i:>3}. {r['date_time']} {r['direction']:<5} {r['score']}/4 rule {r['rule_followed']} "
+              f"{float(r['r_multiple']):+.2f}R {float(r['pnl_usd']):+.2f}$ emo {r['emotion'] or '-'}{tag} · {notes}")
+    s = journal.stats(rs)
+    if rs:
+        avg = "—" if s["avg_r"] is None else f"{s['avg_r']:+.2f}R"
+        print(f"\n{s['trades']} trades · win rate {_pct(s['win_rate'])} · avg {avg} · total {s['total_r']:+.2f}R "
+              f"({s['pnl']:+,.2f}$) · rules followed {_pct(s['rule_followed_pct'])}")
+        print(f"Profitable trades with the rules followed: {s['profitable_rule_followed']} / {s['goal']}")
+    return 0
+
+
 def _account(a) -> int:
     acct = journal.load_account()
     for key, val in (("start_equity", a.balance), ("risk_pct", a.risk_pct), ("daily_loss_pct", a.daily_loss_pct)):
@@ -97,6 +133,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--emotion", type=int, required=True, help="emotional state 1 (calm) – 5 (tilted)")
     r.add_argument("--lesson", required=True)
     sub.add_parser("status", help="equity, today's P&L and lock state")
+    j = sub.add_parser("journal", help="list the journal with stats; delete a typed-in row; add notes")
+    j.add_argument("--delete", type=int, metavar="N", help="row number to delete (typed-in rows only)")
+    j.add_argument("--reason", help="why the row is being deleted")
+    j.add_argument("--notes", type=int, metavar="N", help="row number to add emotion + lesson to")
+    j.add_argument("--emotion", type=int)
+    j.add_argument("--lesson")
+    j.add_argument("--rule-followed")
     s = sub.add_parser("account", help="set the paper account (balance, risk %, daily loss %)")
     s.add_argument("--balance", type=float)
     s.add_argument("--risk-pct", type=float)
@@ -107,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--sim", action="store_true", help="start on simulated candles (offline demo)")
     a = ap.parse_args(argv)
     try:
-        return {"check": _check, "result": _result, "status": _status, "account": _account, "serve": _serve}[a.cmd](a)
+        return {"check": _check, "result": _result, "status": _status, "journal": _journal, "account": _account, "serve": _serve}[a.cmd](a)
     except (RiskRuleError, ValueError) as e:
         print(f"Refused: {e}", file=sys.stderr)
         return 2
