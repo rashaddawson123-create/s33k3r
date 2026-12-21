@@ -7,6 +7,7 @@
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
     python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
     python -m s33k3r.kalshi15 backtest [--days 90] [--no-download] [--apply]   # would the rules have made money?
+    python -m s33k3r.kalshi15 research                                 # which edge ideas hold up out of sample
     python -m s33k3r.kalshi15 track                                    # paper tickets vs the backtest
     python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
     python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
@@ -25,7 +26,7 @@ from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, calibration, card, data, market, news, paper, settings
+from . import alerts, assets, calibration, card, data, market, news, paper, research, settings
 from .verdict import KVerdict, evaluate
 
 
@@ -77,6 +78,11 @@ def _check(a) -> int:
     if a.sim:
         print("(SIMULATED market: for trying the command, not a real read)\n")
     print(card.render(v, st, assets.get(a.asset).name))
+    if v.call.startswith("BUY"):
+        es = research.edge_status()
+        if not es["proven"]:
+            print(f"\nUNPROVEN EDGE: these rules haven't beaten Kalshi on unseen days ({es['summary']}). "
+                  "Practice ticket only.")
     t = paper.ticket()
     if t:
         print(f"\nOpen paper ticket: {t['contracts']} × {t['side'].upper()} on {t['ticker']} (settle it after the close)")
@@ -246,6 +252,22 @@ def _watch(a) -> int:
         return 0
 
 
+def _research(a) -> int:
+    from .. import config
+    if not config.DB_PATH.exists():
+        print("No history saved yet: run  python -m s33k3r.kalshi15 backtest --days 90  first.", file=sys.stderr)
+        return 1
+
+    def progress(i, n):
+        print(f"\r  replaying windows: {i}/{n}", end="", file=sys.stderr, flush=True)
+    rep = research.run(days=a.days, progress=progress)
+    print("\r", end="", file=sys.stderr)
+    path = research.save(rep)
+    print(research.render(rep))
+    print(f"\nSaved to {path} (the dashboard's Edge research panel shows it).")
+    return 0
+
+
 def _settings(a) -> int:
     ch = {}
     if a.engine_weight is not None:
@@ -298,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lesson", required=True)
     sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    rs = sub.add_parser("research", help="test new ways to find an edge, out of sample (uses the backtest's history)")
+    rs.add_argument("--days", type=float, default=None, help="only the last N days (default: everything downloaded)")
     sub.add_parser("track", help="paper tickets vs the backtest, and progress to 100 profitable paper trades")
     se = sub.add_parser("settings", help="engine vs Kalshi-price blend and the minimum edge")
     se.add_argument("--engine-weight", type=float, help="0 < w ≤ 1; 1 = engine only (default)")
@@ -325,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "watch": _watch, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "research": _research, "watch": _watch, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:

@@ -52,7 +52,7 @@ def test_alerts_only_on_live_4_of_4_once_per_window():
     assert not go(verdict())                               # same window: once
     assert go(verdict("BUY NO", ticker="KXBTC15M-B"))
     assert len(sent) == 2 and sent[0][0] == "https://ntfy.sh/s33k3r-test"
-    assert sent[0][1] == "S33K3R 4/4: BUY YES" and "PAPER" in sent[0][2] and "16 x YES @ 60c" in sent[0][2]
+    assert sent[0][1].startswith("S33K3R 4/4: BUY YES") and "unproven" in sent[0][1] and "PAPER" in sent[0][2] and "16 x YES @ 60c" in sent[0][2]
 
 
 def test_cli_and_dashboard(capsys):

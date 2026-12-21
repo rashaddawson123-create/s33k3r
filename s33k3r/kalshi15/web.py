@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, calibration, data, market, news, paper, settings
+from . import alerts, assets, calibration, data, market, news, paper, research, settings
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
@@ -83,6 +83,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
                 "asset": {"key": a.key, "name": a.name, "series": a.series}, "sim": sim,
                 "source": "Simulated" if sim else (d or {}).get("source", ""), "checked_at": time.time(),
                 "account": account_json(), "ticket": paper.ticket(), "auto_settled": settled,
+                "edge_status": research.edge_status(),
                 **({"journal": journal_json(), "stats": journal.stats()} if settled else {})}
 
     @app.post("/api/kalshi/take")
@@ -122,7 +123,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
     @app.get("/api/kalshi/backtest")
     def kalshi_backtest():
         from . import backtest
-        return {"report": backtest.saved()}
+        return {"report": backtest.saved(), "research": research.saved()}
 
     @app.get("/api/kalshi/calibration")
     def kalshi_calibration():

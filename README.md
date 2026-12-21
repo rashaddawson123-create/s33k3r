@@ -203,6 +203,7 @@ python -m s33k3r.kalshi15 status | cancel
 python -m s33k3r.kalshi15 calibration        # engine chance vs how often it won (live checks + tickets)
 python -m s33k3r.kalshi15 backtest --days 90 # fees + slippage, out-of-sample test, engine/Kalshi blends, news skips
 python -m s33k3r.kalshi15 track              # paper tickets vs the backtest, progress to 100
+python -m s33k3r.kalshi15 research           # 6 edge ideas tested out of sample + BRTI second-by-second lab
 python -m s33k3r.kalshi15 settings           # engine weight (blend with Kalshi's price) and minimum edge
 python -m s33k3r.kalshi15 alerts --setup     # phone alerts via ntfy, only at a live 4/4, once per window
 python -m s33k3r.kalshi15 watch --news-clear # keep checking without the browser (auto-logs, alerts)

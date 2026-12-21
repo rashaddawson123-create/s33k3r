@@ -80,6 +80,31 @@ async def _first(*sources, ok):
     raise spot_data.CandleError("; ".join(errors))
 
 
+INDEX_FRESH = 10          # seconds: a BRTI value older than this isn't used
+
+
+async def brti(http: httpx.AsyncClient, a: Asset) -> list[tuple[float, float]]:
+    """The settlement index itself (CF Benchmarks BRTI, about one value a second for the last hour), read
+    through Kalshi's API with your read-only key (KALSHI_KEY_ID + KALSHI_PRIVATE_KEY_PATH in .env).
+    Empty without a key or if Kalshi says no: the check then falls back to the exchange median."""
+    from ..feeds import parse_index
+    from ..kalshi_auth import KalshiAuth
+    idx = config.COINS.get(a.coin, {}).get("cf_index")
+    try:
+        auth = KalshiAuth.from_env()
+    except Exception:  # noqa: BLE001  bad key path: same as no key
+        return []
+    if not auth or not idx:
+        return []
+    url = f"{config.KALSHI_API}/cfbenchmarks/values"
+    try:
+        r = await http.get(url, params={"id": idx}, headers=auth.headers("GET", url))
+        r.raise_for_status()
+        return parse_index(r.json())
+    except Exception:  # noqa: BLE001
+        return []
+
+
 class KalshiError(RuntimeError):
     """Kalshi's market list didn't load."""
 
@@ -95,8 +120,8 @@ async def fetch_all(http: httpx.AsyncClient | None = None, asset: str | None = N
                 return await mk.open_markets(http, a.series)
             except Exception as e:  # noqa: BLE001
                 raise KalshiError(f"Kalshi markets didn't load ({spot_data._why(e)})") from e
-        (hsrc, h), (msrc, ones), quotes, ms = await asyncio.gather(htf(http, a), m1(http, a), prices.spot(http),
-                                                                   markets())
+        (hsrc, h), (msrc, ones), quotes, ms, index = await asyncio.gather(
+            htf(http, a), m1(http, a), prices.spot(http), markets(), brti(http, a))
     finally:
         if own:
             await http.aclose()
@@ -105,8 +130,10 @@ async def fetch_all(http: httpx.AsyncClient | None = None, asset: str | None = N
     if m and not m.get("floor_strike"):
         est = mk.strike_from_candles(ones, m["open_ts"])
         m = {**m, "floor_strike": est, "strike_estimated": bool(est)}
-    return {"m1": ones, **h, "quotes": quotes, "market": m, "source": msrc if msrc == hsrc else f"{msrc}/{hsrc}",
-            "now": now, "asset": a.key}
+    src = msrc if msrc == hsrc else f"{msrc}/{hsrc}"
+    fresh = bool(index) and now - index[-1][0] <= INDEX_FRESH
+    return {"m1": ones, **h, "quotes": quotes, "market": m, "source": src + (" + BRTI" if fresh else ""),
+            "now": now, "asset": a.key, "index": index if fresh else []}
 
 
 def simulated(now: float | None = None, seed: int | None = None, asset: str | None = None) -> dict:

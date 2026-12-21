@@ -117,6 +117,41 @@ python -m s33k3r.kalshi15 backtest --days 90 --no-download --apply
 To see or change them yourself: `python -m s33k3r.kalshi15 settings` (for example
 `--engine-weight 0.75 --min-edge 4`).
 
+## Edge research: which ideas actually hold up?
+
+```bash
+python -m s33k3r.kalshi15 research
+```
+
+It uses the history the backtest downloaded and tests six ways of trading these windows: the live rules,
+option pricing on its own, buying when Kalshi lags a fast BTC move, 90–98¢ favourites in the last minutes,
+limit orders at the bid, and a combination. Each one picks its settings on the first two-thirds of the days and
+is judged on the last third, after fees and 1¢ slippage. It also shows where the live rules win and lose (by
+price, minutes left, hour and edge size). The dashboard's **Edge research** panel shows the last run.
+
+On the 90 days you downloaded (Sep 22 – Dec 21), none of them held up. While that's true, every BUY on the page
+and in alerts says **UNPROVEN EDGE: practice only**.
+
+## Record the real settlement index (the one thing that looked promising)
+
+Kalshi settles on CF Benchmarks' BRTI, averaged over the last minute. With your Kalshi read-only key in `.env`
+(the same `KALSHI_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH` you already used), two things now happen:
+
+- live checks price the contract from BRTI itself, including the final-minute average, instead of exchange
+  prices (the page's source line says **+ BRTI**)
+- the original recorder saves BRTI every second plus Kalshi's prices every couple of seconds. The research
+  command's **second-by-second lab** tests on those. It had 48 windows from Dec 16–19, which looked positive
+  but is far too few. Leave the recorder running as much as you can, in its own Terminal window:
+
+```bash
+cd ~/s33k3r && source .venv/bin/activate
+python -m s33k3r
+```
+
+That one uses port 8000, so start the S33K3R v2 dashboard on another port in a second Terminal window:
+`python -m s33k3r.kalshi15 serve --port 8001`, then open http://127.0.0.1:8001. Run `research` again after a
+couple of weeks (300+ recorded windows).
+
 ## News filter
 
 Pillar 4 now skips, on its own:

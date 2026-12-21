@@ -62,7 +62,18 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
     side = "yes" if not strike or price >= strike else "no"
     secs_left = m["close_ts"] - now
     sigma = max(sigma_from_closes([b["c"] for b in m1[-61:]]) or 0, config.SIGMA_FLOOR)
-    engine_yes = fair_prob_yes(price, strike, sigma, secs_left) if strike else 0.5
+    index = d.get("index") or []
+    obs_avg = None
+    if index:
+        # the real settlement index: its latest value, its own 10-second volatility over 10 minutes, and in the
+        # final minute the average so far (Kalshi settles on the 60-second average of BRTI)
+        price = index[-1][1]
+        recent = [v for t, v in index if t >= index[-1][0] - 600][::10]
+        sigma = max(sigma_from_closes(recent, 10.0) or 0, config.SIGMA_FLOOR)
+        seen = [v for t, v in index if t >= m["close_ts"] - 60]
+        obs_avg = sum(seen) / len(seen) if seen and secs_left < 60 else None
+        side = "yes" if not strike or price >= strike else "no"
+    engine_yes = fair_prob_yes(price, strike, sigma, secs_left, obs_avg) if strike else 0.5
     mkt_yes = market_yes(m.get("yes_ask"), m.get("no_ask"))
     prob_yes = blend(engine_yes, mkt_yes, engine_weight)
     prob_win = prob_yes if side == "yes" else 1 - prob_yes
@@ -80,7 +91,7 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
                  news.blocked(m["open_ts"], m["close_ts"], m1, events) if news_filter else None, min_edge)]
     plan = {"ticker": m["ticker"], "side": side, "price": ask, **size, "prob_yes": prob_yes, "prob_win": prob_win,
             "engine_yes": engine_yes, "market_yes": mkt_yes, "engine_weight": engine_weight,
-            "edge": edge, "strike": strike, "strike_estimated": bool(m.get("strike_estimated")),
+            "edge": edge, "strike": strike, "price_source": "BRTI" if index else "exchanges", "strike_estimated": bool(m.get("strike_estimated")),
             "secs_left": secs_left, "open_ts": m["open_ts"], "close_ts": m["close_ts"],
             "yes_ask": m.get("yes_ask"), "no_ask": m.get("no_ask"), "sigma": sigma, "budget": budget}
     if all(p.passed for p in ps):
