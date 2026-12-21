@@ -49,7 +49,7 @@ def add_ticks(path, n_windows=4):
 def test_research_tests_every_idea_out_of_sample(db):
     rep = R.run(db, min_h1=100)
     names = [i["name"] for i in rep["ideas"]]
-    assert names[0].startswith("Live rules") and len(names) == 6
+    assert names[0].startswith("Live rules") and len(names) == 8
     for i in rep["ideas"]:
         assert i["verdict"] in ("holds up", "loses money", "too few tickets to judge", "can't tell from luck", "never fired")
     assert set(rep["breakdown"]) == {"price", "minutes_left", "hour_et", "edge", "side"}
@@ -86,3 +86,19 @@ def test_cli_research(db, monkeypatch, capsys):
     monkeypatch.setattr(R.B, "MIN_H1", 100)
     assert main(["research"]) in (0,)
     assert "edge research" in capsys.readouterr().out
+
+
+def test_slices_and_fade_rules(monkeypatch):
+    e = {"p123": True, "other4": True, "side": "no", "price": 0.55, "hour": 14, "engine_yes": 0.2, "market_yes": 0.45,
+         "yb": 0.44, "ya": 0.46, "mid_prev": 0.30, "mv1": 2.5, "ticker": "T", "i": 0, "result": "no"}
+    monkeypatch.setattr(R.B, "_edge", lambda ev, w: 0.10)
+    assert R.sliced(False, True, 0.60)(e)[0] == "no"
+    assert R.sliced(True, False, None)(e) is None            # NO side filtered out
+    assert R.sliced(False, False, 0.50)(e) is None           # too expensive
+    assert R.sliced(False, True, None)({**e, "hour": 9}) is None
+    assert R.slice_label(True, True, 0.6) == "YES only, noon–6pm ET, ask ≤60¢"
+    # BTC jumped up 2.5 ATR and Kalshi's mid jumped 15¢ up: fade = buy NO at 1 − yes bid
+    got = R.fade(2.0, 0.10)(e)
+    assert got[0] == "no" and abs(got[1] - 0.56) < 1e-9
+    assert R.fade(3.0, 0.10)(e) is None                      # move not big enough
+    assert R.fade(2.0, 0.20)(e) is None                      # Kalshi didn't overreact enough
