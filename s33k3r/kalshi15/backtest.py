@@ -145,7 +145,12 @@ def _replay(ws, quotes, bars, budget, min_h1, events, progress):
             # pillar 4 without its edge test: everything else it checks (ask ≤90¢, time left, size, news)
             other4 = p["price"] is not None and K.edge(p["side"], p["prob_win"], p["price"], p, 1.0,
                                                        p["secs_left"], d["quotes"], 0, True, blocked).passed
+            atr1 = SP.atr(m1) or 0.0
+            pq = wq.get(left + 60)
             evals.append({"i": len(used), "ticker": w["ticker"], "close_ts": w["close_ts"], "left": left,
+                          "yb": yb, "ya": ya, "mid_prev": (pq[0] + pq[1]) / 2 if pq and pq[0] and pq[1] else None,
+                          "mv1": (m1[-1]["c"] - m1[-2]["c"]) / atr1 if atr1 else 0.0, "open_ts": w["open_ts"],
+                          "dist_atr": (c - w["strike"]) / atr1 if atr1 else 0.0, "news": bool(blocked),
                           "engine_yes": p["engine_yes"], "market_yes": p["market_yes"], "side": p["side"],
                           "price": p["price"], "contracts": p["contracts"], "fee": p["fee"],
                           "result": w["result"], "p123": all(x.passed for x in v.pillars[:3]), "other4": other4})

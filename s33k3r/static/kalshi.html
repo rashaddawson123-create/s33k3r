@@ -133,7 +133,13 @@
     <div id="track"><div class="empty">Loading…</div></div>
   </section>
 
-  <!-- 8. backtest -->
+  <!-- 8. edge research -->
+  <section class="card" aria-label="Edge research">
+    <div class="title-row"><h2>Edge research</h2><span class="note" id="rsWhen">Which ways of trading these windows hold up on days they never saw?</span></div>
+    <div id="rs"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 9. backtest -->
   <section class="card" aria-label="Backtest">
     <div class="title-row"><h2>Backtest</h2><span class="note" id="btWhen">Would these rules have made money on past windows?</span></div>
     <div id="bt"><div class="empty">Loading…</div></div>
@@ -259,8 +265,10 @@ function drawVerdict(d) {
   ["assetName", "assetName2", "assetName3"].forEach(id => $(id).textContent = d.asset.name);
   $("series").textContent = d.asset.series;
   $("srcBadge").textContent = d.sim ? "SIM" : "LIVE"; $("srcBadge").className = "badge " + (d.sim ? "sim" : "live");
+  const es = d.edge_status || {proven: false, summary: ""};
   $("sub").textContent = locked ? "SESSION LOCKED — STEP AWAY" :
-    call.startsWith("BUY") ? `All 4 pillars pass. Paper trade only: the most you can lose is the cost below.` :
+    call.startsWith("BUY") ? (es.proven ? `All 4 pillars pass. Paper trade only: the most you can lose is the cost below.`
+      : `All 4 pillars pass, but UNPROVEN EDGE: these rules haven't beaten Kalshi on unseen days (${es.summary}). Practice ticket only.`) :
     `${v.score} of 4 pillars pass. ${v.missing}`;
   $("lockbar").hidden = !locked; $("lockbar").textContent = locked ? `SESSION LOCKED — STEP AWAY. ${v.lock_reason}. No more setups today; the lock clears tomorrow.` : "";
   $("plan").hidden = locked || !p; $("plan").innerHTML = locked ? "" : planBoxes(v);
@@ -341,9 +349,30 @@ function btRow(name, s, live) {
 }
 const btHead = `<thead><tr><th>Rule</th><th class="num">Tickets</th><th class="num">Won</th><th class="num">Avg ask</th>
     <th class="num">P&amp;L</th><th class="num">Per ticket</th><th class="num">95% range per ticket</th><th class="num">Max drawdown</th></tr></thead>`;
+function drawResearch(r) {
+  if (!r) {
+    $("rs").innerHTML = `<div class="empty">Not run yet. In Terminal: <span class="mono">python -m s33k3r.kalshi15 research</span> (after the backtest download), then reload.</div>`;
+    return;
+  }
+  $("rsWhen").textContent = `${r.windows} windows · $10 tickets, fees + ${Math.round(r.slippage * 100)}¢ slippage · settings picked on the first 2/3, judged on the unseen last 1/3 · ran ${new Date(r.ran_at * 1000).toLocaleString()}`;
+  const tag = v => v === "holds up" ? '<span class="tag yes">HOLDS UP</span>' : v === "loses money" ? '<span class="tag no">LOSES</span>' : `<span class="tag off">${esc(v.toUpperCase())}</span>`;
+  const rows = r.ideas.map(i => `<tr><td>${esc(i.name)}</td><td class="mono">${esc(i.params || "—")}</td>
+    <td class="num">${money(i.train.pnl_per_trade)}</td><td class="num">${i.test.trades || 0}</td>
+    <td class="num">${i.test.trades ? pct(i.test.win_rate) : "—"}</td><td class="num">${money(i.test.pnl_per_trade)}</td>
+    <td class="num">${i.test.trades ? `${money(i.test.ci_low)} … ${money(i.test.ci_high)}` : ""}</td><td>${tag(i.verdict)}</td></tr>`).join("");
+  const bd = (title, g) => `<div class="kv"><span>${title}</span><span class="mono" style="text-align:right">${g.map(x => `${esc(x.label)} <span class="${x.pnl_per_trade < 0 ? "down" : "up"}">${money(x.pnl_per_trade)}</span> (${x.trades})`).join(" · ")}</span></div>`;
+  const lab = r.tick_lab || {rows: []};
+  $("rs").innerHTML = `<div class="tbl"><table><thead><tr><th>Idea</th><th>Best settings (first 2/3)</th><th class="num">Train $/ticket</th>
+      <th class="num">Unseen tickets</th><th class="num">Won</th><th class="num">Unseen $/ticket</th><th class="num">95% range</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <details style="margin-top:12px"><summary class="note">Where the live rules win and lose ($ per ticket, tickets)</summary><div class="levels">
+      ${bd("Price paid", r.breakdown.price)}${bd("Minutes left", r.breakdown.minutes_left)}${bd("Hour (New York)", r.breakdown.hour_et)}${bd("Engine edge", r.breakdown.edge)}${bd("Side", r.breakdown.side)}</div></details>
+    <details style="margin-top:8px"><summary class="note">Second-by-second lab: real BRTI index (${lab.windows} recorded windows)</summary>
+      <p class="note">${esc(lab.note || "")}</p>${lab.rows.map(x => `<div class="kv"><span>${esc(x.rule)}</span><span class="mono">${x.windows} windows · ${x.ev_cents >= 0 ? "+" : ""}${x.ev_cents.toFixed(1)}¢ per contract${x.se_cents != null ? ` ± ${x.se_cents.toFixed(1)}¢` : ""}</span></div>`).join("")}</details>
+    <ul class="how" style="margin-top:12px">${r.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`;
+}
 async function loadBacktest() {
   let rep = null;
-  try { rep = (await (await fetch("/api/kalshi/backtest")).json()).report; } catch (e) { /* shown as empty */ }
+  try { const j = await (await fetch("/api/kalshi/backtest")).json(); rep = j.report; drawResearch(j.research); } catch (e) { /* shown as empty */ }
   if (!rep) {
     $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 90</span>, then reload this page.</div>`;
     return;

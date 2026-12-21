@@ -84,10 +84,14 @@ def message(v) -> tuple[str, str]:
     p = v.plan
     side = p["side"].upper()
     closes = time.strftime("%H:%M", time.localtime(p["close_ts"]))
-    title = f"S33K3R 4/4: {v.call}"
+    from .research import edge_status
+    proven = edge_status()["proven"]
+    title = f"S33K3R 4/4: {v.call}" + ("" if proven else " (unproven edge)")
     body = (f"{p['contracts']} x {side} @ {round(p['price'] * 100)}c on {p['ticker']} · cost ${p['cost']:.2f} (max loss) · "
             f"engine {p['prob_win']:.0%} vs {round(p['price'] * 100)}c, edge +{p['edge'] * 100:.1f}c · window closes {closes} "
-            f"({p['secs_left'] / 60:.1f} min left at the check). PAPER ticket only: open the dashboard and re-check before "
+            f"({p['secs_left'] / 60:.1f} min left at the check). "
+            + ("" if proven else "The backtest hasn't shown these rules beat Kalshi on unseen days: practice only. ")
+            + "PAPER ticket only: open the dashboard and re-check before "
             "you record it. No chasing if it's gone.")
     return title, body
 
