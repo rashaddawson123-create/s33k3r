@@ -132,6 +132,34 @@ price, minutes left, hour and edge size). The dashboard's **Edge research** pane
 On the 90 days you downloaded (Sep 22 – Dec 21), none of them held up. While that's true, every BUY on the page
 and in alerts says **UNPROVEN EDGE: practice only**.
 
+## The longest backtest: everything since the series launched
+
+```bash
+python -m s33k3r.kalshi15 backtest --all
+python -m s33k3r.kalshi15 research
+```
+
+`--all` downloads every settled window Kalshi has for KXBTC15M, back to the day the series started, plus BTC
+candles for that stretch. The first run can take a long time (leave it running); later runs only fetch what's
+new. Then `research` re-tests every idea on the whole history. Look at the **unseen** columns first.
+
+## Multi-year accuracy (2018 to now, bull, bear and crash markets)
+
+```bash
+python -m s33k3r.kalshi15 accuracy
+```
+
+Kalshi's history is short, but BTC's isn't. This downloads free Binance 1-minute candles back to 2018 (about
+2.5 MB a month, ~270 MB in all, first run only, into `data/binance/`), rebuilds a Kalshi-style window every
+quarter hour, and checks at 10, 5 and 2 minutes left:
+
+- **Brier and calibration** of the engine's chance (lower Brier is better; 0.25 is a coin flip)
+- **how often the strike side won**, overall and when pillars 1–3 pass
+- split by **regime** (bull, bear, sideways, crash) and by year
+
+It can't test profit, because nobody knows what Kalshi would have charged before the market existed. The
+dashboard's **Multi-year accuracy** panel shows the last run. `--since 2022` limits the years.
+
 ## Record the real settlement index (the one thing that looked promising)
 
 Kalshi settles on CF Benchmarks' BRTI, averaged over the last minute. With your Kalshi read-only key in `.env`

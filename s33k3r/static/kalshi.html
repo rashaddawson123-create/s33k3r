@@ -139,6 +139,12 @@
     <div id="rs"><div class="empty">Loading…</div></div>
   </section>
 
+  <!-- 8b. multi-year accuracy -->
+  <section class="card" aria-label="Multi-year accuracy">
+    <div class="title-row"><h2>Multi-year accuracy</h2><span class="note" id="acWhen">Does the strike side win as often as the engine says, in bull, bear and crash markets? (No Kalshi prices: accuracy only, not profit.)</span></div>
+    <div id="ac"><div class="empty">Loading…</div></div>
+  </section>
+
   <!-- 9. backtest -->
   <section class="card" aria-label="Backtest">
     <div class="title-row"><h2>Backtest</h2><span class="note" id="btWhen">Would these rules have made money on past windows?</span></div>
@@ -370,9 +376,28 @@ function drawResearch(r) {
       <p class="note">${esc(lab.note || "")}</p>${lab.rows.map(x => `<div class="kv"><span>${esc(x.rule)}</span><span class="mono">${x.windows} windows · ${x.ev_cents >= 0 ? "+" : ""}${x.ev_cents.toFixed(1)}¢ per contract${x.se_cents != null ? ` ± ${x.se_cents.toFixed(1)}¢` : ""}</span></div>`).join("")}</details>
     <ul class="how" style="margin-top:12px">${r.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`;
 }
+const pct1 = x => x == null ? "—" : (x * 100).toFixed(1) + "%";
+function drawAccuracy(r) {
+  if (!r) {
+    $("ac").innerHTML = `<div class="empty">Not run yet. In Terminal: <span class="mono">python -m s33k3r.kalshi15 accuracy</span>, then reload.</div>`;
+    return;
+  }
+  const day = ts => new Date(ts * 1000).toLocaleDateString([], {year: "numeric", month: "short"});
+  $("acWhen").textContent = `${day(r.from)} – ${day(r.to)} · ${r.windows.toLocaleString()} quarter-hour windows · checks at 10, 5 and 2 minutes left · Binance 1-minute candles`;
+  const row = (name, b) => !b || !b.n ? "" : `<tr><td>${esc(name)}</td><td class="num">${b.n.toLocaleString()}</td>
+    <td class="num">${b.brier.toFixed(3)}</td><td class="num">${pct1(b.engine_said)}</td><td class="num">${pct1(b.side_right)}</td>
+    <td class="num">${b.pillars_n ? pct1(b.pillars_share) : "—"}</td><td class="num">${b.pillars_n ? pct1(b.pillars_engine_said) : "—"}</td>
+    <td class="num">${b.pillars_n ? pct1(b.pillars_side_right) : "—"}</td></tr>`;
+  const head = `<thead><tr><th></th><th class="num">Checks</th><th class="num">Brier</th><th class="num">Engine said</th><th class="num">Side won</th>
+    <th class="num">Pillars 1–3 pass</th><th class="num">Engine said</th><th class="num">Side won</th></tr></thead>`;
+  const group = obj => Object.entries(obj).map(([k, v]) => row(k, v)).join("");
+  $("ac").innerHTML = `<div class="tbl"><table>${head}<tbody>${row("All", r.overall)}${group(r.by_regime)}</tbody></table></div>
+    <details style="margin-top:8px"><summary class="note">By year and by minutes left</summary><div class="tbl"><table>${head}<tbody>${group(r.by_year)}${Object.entries(r.by_minutes_left).map(([k, v]) => row(k + " min left", v)).join("")}</tbody></table></div></details>
+    <ul class="how" style="margin-top:12px">${r.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`;
+}
 async function loadBacktest() {
   let rep = null;
-  try { const j = await (await fetch("/api/kalshi/backtest")).json(); rep = j.report; drawResearch(j.research); } catch (e) { /* shown as empty */ }
+  try { const j = await (await fetch("/api/kalshi/backtest")).json(); rep = j.report; drawResearch(j.research); drawAccuracy(j.accuracy); } catch (e) { /* shown as empty */ }
   if (!rep) {
     $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 90</span>, then reload this page.</div>`;
     return;

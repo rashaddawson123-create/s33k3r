@@ -123,7 +123,8 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
     @app.get("/api/kalshi/backtest")
     def kalshi_backtest():
         from . import backtest
-        return {"report": backtest.saved(), "research": research.saved()}
+        from . import accuracy
+        return {"report": backtest.saved(), "research": research.saved(), "accuracy": accuracy.saved()}
 
     @app.get("/api/kalshi/calibration")
     def kalshi_calibration():
