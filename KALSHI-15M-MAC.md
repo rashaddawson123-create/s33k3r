@@ -141,7 +141,9 @@ python -m s33k3r.kalshi15 research
 
 `--all` downloads every settled window Kalshi has for KXBTC15M, back to the day the series started, plus BTC
 candles for that stretch. The first run can take a long time (leave it running); later runs only fetch what's
-new. Then `research` re-tests every idea on the whole history. Look at the **unseen** columns first.
+new. Older windows sit in Kalshi's archive and need one request each, so it downloads 5 at a time at
+about 10 requests a second (half Kalshi's limit), slows down by itself if Kalshi says "too many requests", and
+saves as it goes: you can stop it with Ctrl-C and re-run the same command to carry on. Then `research` re-tests every idea on the whole history. Look at the **unseen** columns first.
 
 ## Multi-year accuracy (2018 to now, bull, bear and crash markets)
 

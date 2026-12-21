@@ -66,30 +66,78 @@ def _ts(v) -> float | None:
     return n if n is not None else parse_ts(v)
 
 
-class Client:
-    """Small polite HTTP client: limited concurrency, retries on 429/5xx."""
+RATE = float(__import__("os").environ.get("S33K3R_KALSHI_RPS", "10"))  # requests a second
+WORKERS = 5                # windows downloading at the same time
 
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None, concurrency: int = 5) -> None:
+
+class Client:
+    """Polite HTTP client for Kalshi's public API.
+
+    * at most `concurrency` requests in flight and at most `rate` request starts a second, shared by every
+      caller (Kalshi's basic tier allows 20 reads a second; 10 leaves room for the live dashboard);
+    * on 429 (too many requests) everyone pauses for Retry-After (or a short backoff) and the rate halves,
+      then creeps back up after a run of successes;
+    * 5xx and network errors retry with backoff."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None, concurrency: int = WORKERS,
+                 rate: float | None = None) -> None:
         self.http = httpx.AsyncClient(timeout=20.0, transport=transport,
                                       headers={"User-Agent": "s33k3r/0.5 (history)"})
         self.sem = asyncio.Semaphore(concurrency)
+        self.max_rate = rate or RATE
+        self.rate = self.max_rate
+        self._next = 0.0                    # earliest start time of the next request
+        self._lock = asyncio.Lock()
+        self._ok = 0
+        self.stats = {"requests": 0, "throttled": 0}
+
+    async def _slot(self) -> None:
+        async with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next)
+            self._next = start + 1.0 / self.rate
+        if start > now:
+            await asyncio.sleep(start - now)
+
+    def _throttled(self, retry_after: float) -> None:
+        self.stats["throttled"] += 1
+        self.rate = max(self.rate / 2, 0.5)
+        self._ok = 0
+        self._next = max(self._next, time.monotonic() + retry_after)
+
+    def _success(self) -> None:
+        self._ok += 1
+        if self.rate < self.max_rate and self._ok >= 20:
+            self.rate = min(self.max_rate, self.rate * 1.25)
+            self._ok = 0
 
     async def get(self, url: str, params: dict | None = None, ok404: bool = False):
-        for attempt in range(6):
+        for attempt in range(8):
             async with self.sem:
+                await self._slot()
+                self.stats["requests"] += 1
                 try:
                     r = await self.http.get(url, params=params)
                 except httpx.TransportError:
                     r = None
             if r is not None:
                 if r.status_code == 404 and ok404:
+                    self._success()
                     return None
                 if r.status_code < 400:
+                    self._success()
                     return r.json()
                 if r.status_code == 400:
                     raise ValueError(f"400 from {url}: {r.text[:200]}")
                 if r.status_code in (401, 403):
                     raise PermissionError(f"{r.status_code} from {url}")
+                if r.status_code == 429:
+                    try:
+                        wait = float(r.headers.get("retry-after", ""))
+                    except ValueError:
+                        wait = min(2 ** attempt * 0.5, 10)
+                    self._throttled(min(max(wait, 0.5), 30))
+                    continue
             await asyncio.sleep(min(2 ** attempt * 0.5, 10))
         raise RuntimeError(f"gave up on {url} {params}")
 
@@ -151,6 +199,44 @@ async def fetch_windows(c: Client, since: float, until: float) -> list[dict]:
 
 
 # ------------------------------------------------------------------ quotes
+async def fetch_singles(c: Client, ws: list[dict], cutoff: float | None, save, db, report=None,
+                        workers: int = WORKERS, commit_every: int = 50) -> int:
+    """Windows that need one request each (Kalshi's archive can't batch). `workers` download at once
+    through the client's shared rate limit; each is saved (and marked done, so a re-run skips it) as soon
+    as it arrives, and the database is committed every `commit_every` windows, so stopping loses little.
+    A window that keeps failing is left for the next run. Returns how many windows were handled."""
+    q: asyncio.Queue = asyncio.Queue()
+    for w in ws:
+        q.put_nowait(w)
+    handled = 0
+    since_commit = 0
+
+    async def worker():
+        nonlocal handled, since_commit
+        while True:
+            try:
+                w = q.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            try:
+                rows = await fetch_quotes(c, w, cutoff)
+            except Exception:  # noqa: BLE001  (gave up after retries: try again next run)
+                rows = None
+            if rows is not None:
+                save(w, rows)
+                since_commit += 1
+                if since_commit >= commit_every:
+                    db.commit()
+                    since_commit = 0
+            handled += 1
+            if report and (handled % 25 == 0 or handled == len(ws)):
+                report(handled)
+
+    await asyncio.gather(*(worker() for _ in range(max(1, min(workers, len(ws) or 1)))))
+    db.commit()
+    return handled
+
+
 BATCH_TICKERS = 50          # Kalshi allows 100 tickers / 10,000 candles per batch request; 50 leaves room
 
 
@@ -326,17 +412,11 @@ async def run(days: float, quotes: bool = True, transport=None, db_path=None,
                 print("\n  (batch download not allowed here; using one window at a time)")
 
             single.sort(key=lambda w: w["close_ts"])
-            for i in range(0, len(single), 25):
-                batch = single[i:i + 25]
-                results = await asyncio.gather(*(fetch_quotes(c, w, cutoff) for w in batch),
-                                               return_exceptions=True)
-                for w, rows in zip(batch, results):
-                    if isinstance(rows, Exception):
-                        continue
-                    save(w, rows)
-                db.commit()
-                done += len(batch)
-                progress("windows", done, len(todo))
+            if len(single) > 200:
+                print(f"\n  {len(single):,} archived windows need one request each: {WORKERS} at a time, about "
+                      f"{c.rate:g} a second (≈ {len(single) / c.rate / 60:.0f} min). Safe to stop with Ctrl-C: "
+                      "a re-run picks up where it left off.")
+            done += await fetch_singles(c, single, cutoff, save, db, lambda n: progress("windows", done + n, len(todo)))
             if todo and done < len(todo):
                 progress("windows", len(todo), len(todo))
 
