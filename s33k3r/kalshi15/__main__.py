@@ -7,7 +7,9 @@
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
     python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
     python -m s33k3r.kalshi15 backtest [--days 90] [--no-download] [--apply]   # would the rules have made money?
+    python -m s33k3r.kalshi15 backtest --all                           # everything since the series launched
     python -m s33k3r.kalshi15 research                                 # which edge ideas hold up out of sample
+    python -m s33k3r.kalshi15 accuracy [--since 2018]                  # multi-year accuracy, by bull/bear/crash
     python -m s33k3r.kalshi15 track                                    # paper tickets vs the backtest
     python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
     python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
@@ -166,6 +168,8 @@ def _calibration(_a) -> int:
 def _backtest(a) -> int:
     from .. import config, history
     from . import backtest
+    if a.all:
+        a.days = ALL_DAYS
     if not a.no_download:
         print("Downloading settled Kalshi windows, their prices and ~6 weeks of BTC candles (first run: several "
               "minutes; later runs only fetch what's new)…")
@@ -252,6 +256,28 @@ def _watch(a) -> int:
         return 0
 
 
+ALL_DAYS = 3650.0          # "everything": the download starts at the series' first window anyway
+
+
+def _accuracy(a) -> int:
+    from . import accuracy
+    y1 = a.to or time.gmtime().tm_year
+
+    def progress(i, n):
+        print(f"\r  Binance monthly files: {i}/{n}", end="", file=sys.stderr, flush=True)
+    print(f"Multi-year accuracy test {a.since}–{y1}: downloads free Binance 1-minute history (~2.5 MB a month, "
+          "first run only), then checks the price math and pillars 1–3 on every quarter hour. Takes a few minutes.")
+    rep = accuracy.run(a.since, y1, workers=a.workers, download_progress=progress)
+    print("\r", end="", file=sys.stderr)
+    if not rep["checks"]:
+        print("No candles downloaded: check your internet connection.", file=sys.stderr)
+        return 1
+    path = accuracy.save(rep)
+    print(accuracy.render(rep))
+    print(f"\nSaved to {path} (the dashboard's Multi-year accuracy panel shows it).")
+    return 0
+
+
 def _research(a) -> int:
     from .. import config
     if not config.DB_PATH.exists():
@@ -322,6 +348,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
     rs = sub.add_parser("research", help="test new ways to find an edge, out of sample (uses the backtest's history)")
     rs.add_argument("--days", type=float, default=None, help="only the last N days (default: everything downloaded)")
+    ac = sub.add_parser("accuracy", help="multi-year test of the price math and pillars 1–3 on Binance history (no Kalshi prices)")
+    ac.add_argument("--since", type=int, default=2018, help="first year (default 2018)")
+    ac.add_argument("--to", type=int, default=None, help="last year (default this year)")
+    ac.add_argument("--workers", type=int, default=None, help="parallel processes (default up to 4)")
     sub.add_parser("track", help="paper tickets vs the backtest, and progress to 100 profitable paper trades")
     se = sub.add_parser("settings", help="engine vs Kalshi-price blend and the minimum edge")
     se.add_argument("--engine-weight", type=float, help="0 < w ≤ 1; 1 = engine only (default)")
@@ -339,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     wt.set_defaults(sim=False)
     b = sub.add_parser("backtest", help="replay the 4 pillars and the 3¢ edge rule on past windows")
     b.add_argument("--days", type=float, default=90, help="how many days of windows (default 90)")
+    b.add_argument("--all", action="store_true", help="everything since the series launched (first run: a long download)")
     b.add_argument("--slippage", type=float, default=1.0, help="cents worse than the quoted ask on each fill (default 1)")
     b.add_argument("--apply", action="store_true", help="save the engine weight / edge rule if the unseen test stretch backs it")
     b.add_argument("--no-download", action="store_true", help="use only what's already downloaded")
@@ -349,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "research": _research, "watch": _watch, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "research": _research, "accuracy": _accuracy, "watch": _watch, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:
