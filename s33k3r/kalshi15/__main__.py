@@ -6,7 +6,9 @@
     python -m s33k3r.kalshi15 cancel                                   # drop a ticket you didn't take (window still open)
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
     python -m s33k3r.kalshi15 calibration                              # engine chance vs how often it won
-    python -m s33k3r.kalshi15 backtest [--days 30] [--no-download]     # would the rules have made money?
+    python -m s33k3r.kalshi15 backtest [--days 90] [--no-download] [--apply]   # would the rules have made money?
+    python -m s33k3r.kalshi15 track                                    # paper tickets vs the backtest
+    python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
     python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
     python -m s33k3r.kalshi15 watch [--news-clear]                     # check every 20s without the browser
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
@@ -23,7 +25,7 @@ from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, calibration, card, data, market, paper
+from . import alerts, assets, calibration, card, data, market, news, paper, settings
 from .verdict import KVerdict, evaluate
 
 
@@ -50,7 +52,8 @@ def _verdict(a) -> tuple[KVerdict | None, dict]:
     except (spot_data.CandleError, data.KalshiError) as e:
         print(f"No data ({e}). Check the connection and try again, or add --sim for a demo.", file=sys.stderr)
         return None, st
-    v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear)
+    v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear, **settings.evaluate_kwargs(),
+                 events=news.extra_events())
     if not a.sim:
         calibration.record(v.plan, v.call, v.score)
         try:
@@ -170,11 +173,23 @@ def _backtest(a) -> int:
 
     def progress(i, n):
         print(f"\r  replaying windows: {i}/{n}", end="", file=sys.stderr, flush=True)
-    rep = backtest.run(days=a.days, budget=a.budget, min_h1=backtest.MIN_H1, progress=progress)
+    cur = settings.load()
+    rep = backtest.run(days=a.days, budget=a.budget, min_h1=backtest.MIN_H1, progress=progress, slippage=a.slippage / 100,
+                       weight=float(cur["engine_weight"]), min_edge=float(cur["min_edge"]), events=news.extra_events())
     print("\r", end="", file=sys.stderr)
     path = backtest.save(rep)
     print(backtest.render(rep))
     print(f"\nSaved to {path} (the dashboard's Backtest panel shows it).")
+    wf = rep.get("walk_forward") or {}
+    if a.apply:
+        if wf.get("recommend"):
+            c = wf["chosen"]
+            settings.save({"engine_weight": c["weight"], "min_edge": max(c["threshold"], 0.01)})
+            print(f"Applied: engine weight {c['weight']:g}, minimum edge {max(c['threshold'], 0.01) * 100:.0f}¢ "
+                  "(it held up on the unseen third). Still paper only.")
+        else:
+            print("Not applied: the best settings on the first two-thirds didn't hold up on the unseen third. "
+                  "Keeping the current ones.")
     return 0
 
 
@@ -231,6 +246,33 @@ def _watch(a) -> int:
         return 0
 
 
+def _settings(a) -> int:
+    ch = {}
+    if a.engine_weight is not None:
+        ch["engine_weight"] = a.engine_weight
+    if a.min_edge is not None:
+        ch["min_edge"] = a.min_edge / 100
+    s = settings.save(ch) if ch else settings.load()
+    print(f"Engine weight {float(s['engine_weight']):g} (1 = engine only, lower = lean on Kalshi's price) · "
+          f"minimum edge {float(s['min_edge']) * 100:.0f}¢ after fees. Paper only.")
+    return 0
+
+
+def _track(_a) -> int:
+    from . import track
+    t = track.compare()
+    p, b, g = t["paper"], t["backtest"], t["gate"]
+    if p["trades"]:
+        print(f"Paper tickets: {p['trades']} · won {p['win_rate']:.0%} · {p['pnl_per_trade']:+.2f}$ per ticket · "
+              f"last {p['recent_trades']}: {p['recent_win_rate']:.0%}")
+    if b and b.get("trades"):
+        print(f"{t['backtest_label'].capitalize()}: {b['trades']} tickets · won {b['win_rate']:.0%} · {b['pnl_per_trade']:+.2f}$ per ticket")
+    print(t["status"])
+    print(f"Profitable paper trades with the rules followed: {g['profitable_rule_followed']} / {g['goal']}. "
+          "Live orders: OFF (paper only).")
+    return 0
+
+
 def _serve(a) -> int:
     from ..spot.web import serve
     serve(a.host, a.port, a.sim)
@@ -256,6 +298,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lesson", required=True)
     sub.add_parser("cancel", help="drop a ticket you didn't take (only before the window closes)")
     sub.add_parser("status", help="equity, today's P&L, lock state and the open ticket")
+    sub.add_parser("track", help="paper tickets vs the backtest, and progress to 100 profitable paper trades")
+    se = sub.add_parser("settings", help="engine vs Kalshi-price blend and the minimum edge")
+    se.add_argument("--engine-weight", type=float, help="0 < w ≤ 1; 1 = engine only (default)")
+    se.add_argument("--min-edge", type=float, help="cents after fees, 1–10 (default 3)")
     al = sub.add_parser("alerts", help="phone alerts on 4/4 only (free ntfy app)")
     al.add_argument("--setup", action="store_true", help="make a private topic name and turn alerts on")
     al.add_argument("--topic", help="use this topic name instead of a random one")
@@ -268,7 +314,9 @@ def main(argv: list[str] | None = None) -> int:
     wt.add_argument("--asset", default=assets.DEFAULT, choices=list(assets.ASSETS))
     wt.set_defaults(sim=False)
     b = sub.add_parser("backtest", help="replay the 4 pillars and the 3¢ edge rule on past windows")
-    b.add_argument("--days", type=float, default=30, help="how many days of windows (default 30)")
+    b.add_argument("--days", type=float, default=90, help="how many days of windows (default 90)")
+    b.add_argument("--slippage", type=float, default=1.0, help="cents worse than the quoted ask on each fill (default 1)")
+    b.add_argument("--apply", action="store_true", help="save the engine weight / edge rule if the unseen test stretch backs it")
     b.add_argument("--no-download", action="store_true", help="use only what's already downloaded")
     b.add_argument("--budget", type=float, default=10.0, help="$ per ticket (default 10 = 1%% of $1,000)")
     sub.add_parser("calibration", help="does the engine's 70% win 70% of the time? (live checks + your tickets)")
@@ -277,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "watch": _watch, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "watch": _watch, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:

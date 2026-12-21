@@ -127,7 +127,13 @@
     <div id="calib"><div class="empty">Loading…</div></div>
   </section>
 
-  <!-- 7. backtest -->
+  <!-- 7. paper vs backtest -->
+  <section class="card" aria-label="Paper vs backtest">
+    <div class="title-row"><h2>Paper vs backtest</h2><span class="note">Are your paper tickets doing what the backtest promised? Spot a fading edge early.</span></div>
+    <div id="track"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- 8. backtest -->
   <section class="card" aria-label="Backtest">
     <div class="title-row"><h2>Backtest</h2><span class="note" id="btWhen">Would these rules have made money on past windows?</span></div>
     <div id="bt"><div class="empty">Loading…</div></div>
@@ -325,25 +331,55 @@ $("alertTest").addEventListener("click", async () => {
   try { await post("/api/kalshi/alerts/test"); $("alertTest").textContent = "Sent: check your phone"; }
   catch (e) { $("alertTest").textContent = "Failed: " + e.message; }
 });
+const money = x => x == null ? "—" : `${x < 0 ? "−" : "+"}$${Math.abs(x).toFixed(2)}`;
+function btRow(name, s, live) {
+  if (!s || !s.trades) return `<tr><td>${esc(name)}</td><td class="num">0</td><td colspan="6"></td></tr>`;
+  return `<tr${live ? ' style="background:rgba(155,135,255,.08)"' : ""}><td>${esc(name)}${live ? ' <span class="tag watch">LIVE RULES</span>' : ""}</td>
+     <td class="num">${s.trades}</td><td class="num">${pct(s.win_rate)}</td><td class="num">${cents(s.avg_price)}</td>
+     <td class="num ${s.pnl < 0 ? "down" : "up"}">${money(s.pnl)}</td><td class="num">${money(s.pnl_per_trade)}</td>
+     <td class="num">${money(s.ci_low)} … ${money(s.ci_high)}</td><td class="num">$${s.max_drawdown.toFixed(2)}</td></tr>`;
+}
+const btHead = `<thead><tr><th>Rule</th><th class="num">Tickets</th><th class="num">Won</th><th class="num">Avg ask</th>
+    <th class="num">P&amp;L</th><th class="num">Per ticket</th><th class="num">95% range per ticket</th><th class="num">Max drawdown</th></tr></thead>`;
 async function loadBacktest() {
   let rep = null;
   try { rep = (await (await fetch("/api/kalshi/backtest")).json()).report; } catch (e) { /* shown as empty */ }
   if (!rep) {
-    $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 30</span>, then reload this page.</div>`;
+    $("bt").innerHTML = `<div class="empty">No backtest yet. In Terminal run <span class="mono">python -m s33k3r.kalshi15 backtest --days 90</span>, then reload this page.</div>`;
     return;
   }
-  const m = x => x == null ? "—" : `${x < 0 ? "−" : "+"}$${Math.abs(x).toFixed(2)}`;
   const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: "short", day: "numeric"});
-  $("btWhen").textContent = `${rep.windows} windows, ${day(rep.first)} – ${day(rep.last)} · $${rep.budget} per ticket · ran ${new Date(rep.ran_at * 1000).toLocaleString()}`;
-  const rows = rep.strategies.map(s => !s.trades ? `<tr><td>${esc(s.name)}</td><td class="num">0</td><td colspan="6"></td></tr>` :
-    `<tr${s.live ? ' style="background:rgba(155,135,255,.08)"' : ""}><td>${esc(s.name)}${s.live ? ' <span class="tag watch">LIVE RULES</span>' : ""}</td>
-     <td class="num">${s.trades}</td><td class="num">${pct(s.win_rate)}</td><td class="num">${cents(s.avg_price)}</td>
-     <td class="num ${s.pnl < 0 ? "down" : "up"}">${m(s.pnl)}</td><td class="num">${m(s.pnl_per_trade)}</td>
-     <td class="num">${m(s.ci_low)} … ${m(s.ci_high)}</td><td class="num">$${s.max_drawdown.toFixed(2)}</td></tr>`).join("");
-  $("bt").innerHTML = `<div class="tbl"><table><thead><tr><th>Rule</th><th class="num">Tickets</th><th class="num">Won</th><th class="num">Avg ask</th>
-    <th class="num">P&amp;L</th><th class="num">Per ticket</th><th class="num">95% range per ticket</th><th class="num">Max drawdown</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <ul class="how" style="margin-top:12px">${rep.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>
-    <p class="note">Not modelled: real fills (quotes are 1-minute closes), Kalshi's settlement index (exchange candles stand in), news days (all count as clear), the daily and 2-loss locks. Real results will likely be worse.</p>`;
+  const slip = rep.slippage == null ? 0 : rep.slippage * 100;
+  $("btWhen").textContent = `${rep.windows} windows, ${day(rep.first)} – ${day(rep.last)} · $${rep.budget} per ticket · fees + ${slip.toFixed(0)}¢ slippage · ran ${new Date(rep.ran_at * 1000).toLocaleString()}`;
+  const wf = rep.walk_forward;
+  let html = "";
+  if (wf) {
+    html += `<div class="eyebrow" style="margin-bottom:6px">Out of sample: rules picked on ${day(wf.train[0])}–${day(wf.train[1])}, tested on ${day(wf.test[0])}–${day(wf.test[1])} (never seen)</div>
+      <div class="tbl"><table>${btHead}<tbody>${btRow("Live rules, unseen third", wf.live_test, true)}
+      ${wf.chosen ? btRow(`Best on first 2/3 (weight ${wf.chosen.weight}, edge ≥${Math.round(wf.chosen.threshold * 100)}¢)`, wf.chosen_test) : ""}</tbody></table></div>`;
+  }
+  html += `<details style="margin-top:12px"><summary class="note">Whole period, slippage and engine/Kalshi blends</summary>
+    <div class="tbl"><table>${btHead}<tbody>${rep.strategies.map(s => btRow(s.name, s, s.live)).join("")}
+    ${(rep.slippage_table || []).map(r => btRow(`Live rules, ${Math.round(r.slippage * 100)}¢ slippage`, r)).join("")}
+    ${(rep.weights || []).map(r => btRow(`Engine weight ${r.weight} (Brier ${r.brier == null ? "—" : r.brier.toFixed(3)})`, r)).join("")}</tbody></table></div></details>`;
+  html += `<ul class="how" style="margin-top:12px">${rep.verdict.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`;
+  $("bt").innerHTML = html;
+}
+async function loadTrack() {
+  try {
+    const t = await (await fetch("/api/kalshi/track")).json();
+    const p = t.paper, b = t.backtest, g = t.gate;
+    const cell = (k, v, n = "") => `<div><div class="eyebrow">${k}</div><b>${v}</b><div class="note">${n}</div></div>`;
+    $("track").innerHTML = `<div class="riskgrid">
+      ${cell("Paper tickets", p.trades ? `${pct(p.win_rate)} won` : "—", p.trades ? `${p.trades} tickets · ${money(p.pnl_per_trade)} each · last ${p.recent_trades}: ${pct(p.recent_win_rate)}` : "none yet")}
+      ${cell("Backtest expects", b && b.trades ? `${pct(b.win_rate)} won` : "—", b && b.trades ? `${money(b.pnl_per_trade)} each · ${esc(t.backtest_label)}` : "run a backtest")}
+      ${cell("Live-trading gate", `${g.profitable_rule_followed} / ${g.goal}`, "profitable paper trades, rules followed")}
+      ${cell("Real orders", "OFF", "paper only, by the project rules")}
+    </div>
+    <div class="meter" style="margin-top:10px"><i style="width:${Math.min(100, g.profitable_rule_followed / g.goal * 100)}%"></i></div>
+    <p class="${t.z != null && t.z < -2 ? "miss" : "note"}" style="margin-top:10px">${esc(t.status)}</p>
+    <p class="note">Settings: engine weight ${t.settings.engine_weight} (1 = engine only, lower leans on Kalshi's price) · minimum edge ${Math.round(t.settings.min_edge * 100)}¢ after fees.</p>`;
+  } catch (e) { $("track").innerHTML = '<div class="empty">Unavailable.</div>'; }
 }
 async function loadCalib() {
   try { Calib.draw($("calib"), await (await fetch("/api/kalshi/calibration")).json()); }
@@ -363,7 +399,7 @@ async function run() {
     drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); drawChart(d);
     if (d.auto_settled) {
       const a = d.auto_settled;
-      Journal.apply(d);
+      Journal.apply(d); loadTrack();
       $("autoMsg").hidden = false;
       $("autoMsg").innerHTML = `Auto-logged: <b>${esc(a.ticker)}</b> settled ${a.result.toUpperCase()}, you <b>${a.won ? "WON" : "LOST"}</b> ${a.pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.pnl))} (${a.r > 0 ? "+" : ""}${a.r.toFixed(2)}R). Press <b>Add notes</b> in the journal for your emotion and lesson.`;
       if (!a.won) showGround(1, true, d.account);
@@ -426,7 +462,7 @@ $("settleForm").addEventListener("submit", async ev => {
   const c = await (await fetch("/api/config")).json();
   setSource(c.sim);
   await Journal.load();
-  loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts();
+  loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts(); loadTrack();
   run();
 })();
 </script>

@@ -66,7 +66,7 @@ def test_backtest_replays_live_rules(db):
     assert rep["calibration"]["engine"]["n"] == rep["evals"] and rep["calibration"]["market"]["n"] > 0
     assert rep["verdict"][-1].startswith("Paper only")
     text = B.render(rep)
-    assert "← live rules" in text and "Not modelled" in text
+    assert "← live" in text and "OUT OF SAMPLE" in text and "Not modelled" in text
 
 
 def test_backtest_skips_windows_without_trend_history(db):
@@ -83,3 +83,30 @@ def test_cli_backtest_no_download(db, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Kalshi 15m backtest" in out and (tmp_path / "bt" / "kalshi15.json").exists()
     assert B.saved(tmp_path / "bt")["windows"] > 0
+
+
+def test_slippage_costs_money_and_walk_forward_is_out_of_sample(db):
+    rep = B.run(db, min_h1=100, slippage=0.01)
+    sl = {r["slippage"]: r for r in rep["slippage_table"]}
+    if sl[0.0].get("trades"):
+        assert sl[0.0]["trades"] == sl[0.02]["trades"]
+        assert sl[0.0]["pnl"] > sl[0.01]["pnl"] > sl[0.02]["pnl"]
+    wf = rep["walk_forward"]
+    assert wf["train_windows"] + wf["test_windows"] == rep["windows"] and wf["train"][1] <= wf["test"][0]
+    assert {g["weight"] for g in wf["grid"]} == set(B.WEIGHTS)
+    assert [r["weight"] for r in rep["weights"]] == list(B.WEIGHTS)
+    # leaning on Kalshi's price can only shrink the edge, so fewer or equal tickets
+    by_w = {r["weight"]: r.get("trades", 0) for r in rep["weights"]}
+    assert by_w[0.25] <= by_w[1.0]
+
+
+def test_simulate_one_ticket_per_window_and_index_range():
+    ev = [{"i": 0, "ticker": "A", "close_ts": 1, "engine_yes": 0.8, "market_yes": 0.6, "side": "yes", "price": 0.6,
+           "contracts": 16, "fee": 0.17, "result": "yes", "p123": True, "other4": True}]
+    ev.append({**ev[0], "close_ts": 2})                              # second check, same window
+    ev.append({**ev[0], "i": 1, "ticker": "B", "close_ts": 3, "result": "no"})
+    tr = B.simulate(ev, 1.0, 0.03, 0.01)
+    assert [t["ticker"] for t in tr] == ["A", "B"] and tr[0]["fill"] == 0.61 and tr[0]["won"] and not tr[1]["won"]
+    assert [t["ticker"] for t in B.simulate(ev, 1.0, 0.03, 0.0, lo=1)] == ["B"]
+    dear = [{**e, "price": 0.62} for e in ev]
+    assert B.simulate(dear, 1.0, 0.03, 0.0) and B.simulate(dear, 0.25, 0.03, 0.0) == []   # blended toward 60¢: no 3¢ edge

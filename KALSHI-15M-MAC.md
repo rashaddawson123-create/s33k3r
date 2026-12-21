@@ -88,17 +88,51 @@ it. From Terminal: `python -m s33k3r.kalshi15 calibration`.
 ```bash
 cd ~/s33k3r
 source .venv/bin/activate
-python -m s33k3r.kalshi15 backtest --days 30
+python -m s33k3r.kalshi15 backtest --days 90
 ```
 
-The first run downloads 30 days of settled Kalshi windows, their prices, and about 6 weeks of BTC candles, so it
-takes several minutes. Later runs only fetch what's new (add `--no-download` to skip the download). It prints a
-table and saves it so the dashboard's **Backtest** panel shows it after you reload the page.
+The first run downloads 90 days of settled Kalshi windows, their prices, and about 6 weeks more of BTC
+candles, so it can take 10 minutes or more. Later runs only fetch what's new (add `--no-download` to skip the
+download). It prints the tables and saves them so the dashboard's **Backtest** panel shows them after you
+reload the page.
 
-How to read it: the **edge ≥3¢** row is the live rules. The **95% range** column matters most. If that range
-includes $0, the rules can't be told apart from luck yet. The rows above and below show what other edge
-rules would have done, and whether pillars 1–3 help. The backtest assumes you always got the quoted price
-and that there was never news, so real results will likely be worse.
+What it does, so the numbers are honest:
+
+- **Costs:** every ticket pays Kalshi's taker fee and is filled **1¢ worse** than the quoted price (change
+  that with `--slippage 2`). There's also a table at 0, 1 and 2¢.
+- **Out of sample:** it picks the best settings on the first two-thirds of the days, then tests them on the
+  last third, which they never saw. **Read the "OUT OF SAMPLE" lines first.** If the 95% range there includes
+  $0, the edge can't be told apart from luck.
+- **Engine vs Kalshi:** it tries blending the engine's chance with Kalshi's own price (engine weight 1,
+  0.75, 0.5, 0.25) and shows which one predicted best.
+- **News:** windows around the 8:30 a.m. New York data releases, FOMC afternoons and sudden volatility
+  jumps are skipped, the same as live.
+
+If the backtest finds better settings **and** they still work on the unseen third, `--apply` saves them:
+
+```bash
+python -m s33k3r.kalshi15 backtest --days 90 --no-download --apply
+```
+
+To see or change them yourself: `python -m s33k3r.kalshi15 settings` (for example
+`--engine-weight 0.75 --min-edge 4`).
+
+## News filter
+
+Pillar 4 now skips, on its own:
+
+- windows touching **8:30 a.m. New York time** on weekdays (CPI, jobs report, PPI, jobless claims)
+- **FOMC** afternoons (2:00 statement, 2:30 press conference). The 2025–2026 dates are built in.
+- **volatility jumps**, when the last 15 minutes move much more than usual
+
+For 2027 meetings or any other event, add a line to `data/spot/news_days.csv`, for example
+`2027-01-27 14:00 FOMC` (date, New York time, label). Keep ticking **No major macro news** yourself as well.
+
+## Paper vs backtest
+
+The **Paper vs backtest** panel compares your paper tickets with what the backtest expected, and warns you if
+your win rate falls well below it. It also shows the gate: **profitable paper trades with the rules followed,
+out of 100**. Real orders stay off. From Terminal: `python -m s33k3r.kalshi15 track`.
 
 ## Phone alerts (only at 4/4)
 

@@ -74,7 +74,7 @@ def record(plan: dict | None, call: str, score: int, now: float | None = None, p
         if new:
             w.writeheader()
         w.writerow({"ticker": plan["ticker"], "close_ts": int(plan["close_ts"]), "secs_left": left,
-                    "prob_yes": f"{plan['prob_yes']:.4f}", "market_yes": "" if m is None else f"{m:.4f}",
+                    "prob_yes": f"{plan.get('engine_yes', plan['prob_yes']):.4f}", "market_yes": "" if m is None else f"{m:.4f}",
                     "call": call, "score": score, "checked_at": int(now)})
     return True
 

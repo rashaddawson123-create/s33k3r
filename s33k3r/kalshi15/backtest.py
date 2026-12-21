@@ -1,29 +1,27 @@
 """Backtest the Kalshi 15-minute mode on past windows: would its BUY YES / BUY NO calls have made money?
 
-    python -m s33k3r.kalshi15 backtest --days 30          # download what's missing, then replay
+    python -m s33k3r.kalshi15 backtest --days 90          # download what's missing, then replay
     python -m s33k3r.kalshi15 backtest --no-download      # replay what's already downloaded
+    python -m s33k3r.kalshi15 backtest --apply            # also save the settings the test stretch backs
 
 For every settled KXBTC15M window, at each minute from 14 to 1 minutes left, it runs the exact live
-verdict (`verdict.evaluate`, same four pillars, same sizing) on the 1-minute candles and the Kalshi YES
-bid/ask from that minute. The first BUY in a window becomes a $10 paper ticket bought at the ask plus the
-taker fee and held to Kalshi's real result. One ticket per window.
+verdict (`verdict.evaluate`: same four pillars, same sizing, same news/volatility skips) on the 1-minute
+candles and the Kalshi YES bid/ask from that minute. The first BUY in a window becomes a $10 paper ticket,
+filled 1¢ WORSE than the quoted ask (slippage) plus Kalshi's taker fee, and held to Kalshi's real result.
 
 Then it asks:
-  1. Does the 3¢ edge rule make money after fees? Same pillars with edge rules of 0, 1, 2, 3, 5 and 8¢.
-  2. Do pillars 1–3 help? "Edge only" (no trend/buffer/momentum) and "pillars only" (no edge rule).
-  3. Is the engine's chance honest? Calibration and Brier score of the engine vs Kalshi's own price.
-  4. Luck? A 95% range on the average P&L per ticket. If it includes zero, the edge isn't proven.
+  1. Does it survive costs? The live rules at 0, 1 and 2¢ slippage (fees are always charged).
+  2. Out of sample? Walk-forward: the engine weight and edge rule are picked on the first two-thirds of the
+     windows, then judged on the last third, which the choice never saw. The verdict leads with that third.
+  3. Is the engine honest? Brier score of the engine, Kalshi's price, and blends of the two.
+  4. Do pillars 1–3 help? "Edge only" and "pillars only" rows.
+  5. Luck? A 95% range on the average P&L per ticket. If it includes zero, the edge isn't proven.
 
-What it can't know (so the real numbers will likely be a bit worse):
-  - fills: it assumes you got the quoted ask at the minute's close, with no queue, no slippage, no partial
-    fills, and that the quote was really there (Kalshi's history gives a 1-minute close, not the order book)
-  - price: Coinbase 1-minute closes (Kraken/others if Coinbase is missing) stand in for Kalshi's settlement
-    index (CF Benchmarks), and the live check's several-exchange median and freshness checks can't be replayed
-  - news: pillar 4's macro-news tick can't be replayed, so every window counts as "news clear"; trades
-    around CPI / FOMC days are included, which the live rules would have skipped
-  - session rules: the daily -2% lock and the 2-loss lock aren't applied, so this shows the raw rule edge
-  - one market regime: 30 days is one stretch of Bitcoin; an edge in a trending month can vanish in a quiet one
-  - picking the best threshold from the sweep is fitting to the past; the live 3¢ rule was chosen in advance
+Still not modelled, so real results will likely be a bit worse:
+  - the order book: a 1-minute closing quote may not have had size behind it; slippage is a flat guess
+  - the settlement index: exchange candles stand in for Kalshi's CF Benchmarks index
+  - unscheduled news (a hack, an ETF headline): only the volatility-jump filter can catch it
+  - session rules: the daily -2% lock and the 2-loss lock aren't applied
 """
 from __future__ import annotations
 
@@ -38,8 +36,9 @@ from .. import config, prices
 from ..history import MINUTES
 from ..spot import pillars as SP
 from ..spot.risk import RiskConfig
-from . import calibration
+from . import calibration, news
 from . import pillars as K
+from .settings import blend
 from .risk import contracts_for, settle_pnl
 from .verdict import evaluate
 
@@ -91,27 +90,22 @@ def _stats(trades: list[dict], days: float) -> dict:
             "per_day": n / days if days else None, "staked": sum(t["cost"] for t in trades)}
 
 
-def run(db_path: Path | None = None, days: float | None = None, budget: float = BUDGET,
-        now: float | None = None, min_h1: int = MIN_H1, progress=None) -> dict:
-    """Replay the rules over the downloaded history. Returns the report (also saved by `save`)."""
-    db = sqlite3.connect(db_path or config.DB_PATH)
-    db.row_factory = sqlite3.Row
-    try:
-        since = (now or time.time()) - days * 86400 if days else None
-        ws, quotes, bars = load(db, since)
-    finally:
-        db.close()
+WEIGHTS = (1.0, 0.75, 0.5, 0.25)  # engine vs Kalshi price blends tried (settings.engine_weight)
+SLIPPAGES = (0.0, 0.01, 0.02)     # $ worse than the quoted ask on every fill
+SLIPPAGE = 0.01                   # default: 1¢ worse than quoted, on top of Kalshi's taker fee
+TRAIN_SHARE = 2 / 3               # walk-forward: pick rules on the first 2/3 of the windows, test on the rest
+MIN_TRAIN_TRADES = 20
+
+
+def _replay(ws, quotes, bars, budget, min_h1, events, progress):
+    """Run the live verdict at every minute of every window. One record per check."""
     ts = [b["t"] for b in bars]
     h1_all = prices.aggregate([dict(b) for b in bars], 3600)
     h1_ts = [b["t"] for b in h1_all]
     cfg = RiskConfig()
     ctx_cache: dict[int, dict] = {}
-    skipped = {"no_quotes": 0, "no_candles": 0, "short_history": 0}
-    evals: list[dict] = []
-    picks: dict[str, dict] = {}            # strategy -> {ticker: first qualifying eval}
-    strategies = {f"edge ≥{th * 100:.0f}¢": th for th in THRESHOLDS}
-    used = []
-
+    skipped = {"no_quotes": 0, "no_candles": 0, "short_history": 0, "news": 0}
+    evals, used = [], []
     for wi, w in enumerate(ws):
         if progress and wi % 200 == 0:
             progress(wi, len(ws))
@@ -119,11 +113,10 @@ def run(db_path: Path | None = None, days: float | None = None, budget: float = 
         if not wq:
             skipped["no_quotes"] += 1
             continue
-        j = bisect.bisect_right(h1_ts, w["open_ts"] - 3600)
-        if j < min_h1:
+        if bisect.bisect_right(h1_ts, w["open_ts"] - 3600) < min_h1:
             skipped["short_history"] += 1
             continue
-        had = False
+        had = news_hit = False
         for left in MINUTES:
             t_now = w["close_ts"] - left
             q = wq.get(left)
@@ -144,91 +137,181 @@ def run(db_path: Path | None = None, days: float | None = None, budget: float = 
                    "no_ask": round(1 - yb, 4) if yb and 0 < yb < 1 else None}
             c = m1[-1]["c"]
             d = {"m1": m1, "h1": [], "h4": [], "quotes": {"a": c, "b": c}, "market": mkt, "now": t_now}
-            v = evaluate(d, cfg, news_clear=True, now=t_now, budget=budget, htf_ctx=ctx_cache[jj])
+            v = evaluate(d, cfg, news_clear=True, now=t_now, budget=budget, htf_ctx=ctx_cache[jj], events=events)
             p = v.plan
             had = True
-            # pillar 4 without its edge test: everything else it checks (ask ≤90¢, time left, size)
+            blocked = news.blocked(w["open_ts"], w["close_ts"], SP.closed(m1, 60, t_now), events)
+            news_hit = news_hit or bool(blocked)
+            # pillar 4 without its edge test: everything else it checks (ask ≤90¢, time left, size, news)
             other4 = p["price"] is not None and K.edge(p["side"], p["prob_win"], p["price"], p, 1.0,
-                                                       p["secs_left"], d["quotes"], 0, True).passed
-            e = {"ticker": w["ticker"], "close_ts": w["close_ts"], "left": left, "prob_yes": p["prob_yes"], "prob_win": p["prob_win"],
-                 "side": p["side"], "price": p["price"], "edge": p["edge"], "result": w["result"],
-                 "market_yes": calibration.market_yes(mkt["yes_ask"], mkt["no_ask"]),
-                 "p123": all(x.passed for x in v.pillars[:3]), "other4": other4, "live": v.call.startswith("BUY")}
-            evals.append(e)
-            for name, th in strategies.items():
-                if e["p123"] and other4 and e["edge"] is not None and e["edge"] >= th:
-                    picks.setdefault(name, {}).setdefault(w["ticker"], e)
-            if other4 and e["edge"] is not None and e["edge"] >= 0.03:
-                picks.setdefault("edge ≥3¢ only (no pillars 1–3)", {}).setdefault(w["ticker"], e)
-            if e["p123"] and other4:
-                picks.setdefault("pillars 1–3 only (no edge rule)", {}).setdefault(w["ticker"], e)
+                                                       p["secs_left"], d["quotes"], 0, True, blocked).passed
+            evals.append({"i": len(used), "ticker": w["ticker"], "close_ts": w["close_ts"], "left": left,
+                          "engine_yes": p["engine_yes"], "market_yes": p["market_yes"], "side": p["side"],
+                          "price": p["price"], "contracts": p["contracts"], "fee": p["fee"],
+                          "result": w["result"], "p123": all(x.passed for x in v.pillars[:3]), "other4": other4})
         if had:
             used.append(w)
+            skipped["news"] += news_hit
         else:
             skipped["no_candles"] += 1
+    return evals, used, skipped
 
-    span = (used[-1]["close_ts"] - used[0]["open_ts"]) / 86400 if used else 0.0
 
-    def trade(e: dict) -> dict | None:
-        size = contracts_for(budget, e["price"])
+def _edge(e: dict, weight: float) -> float | None:
+    if e["price"] is None or e["contracts"] < 1:
+        return None
+    py = blend(e["engine_yes"], e["market_yes"], weight)
+    pw = py if e["side"] == "yes" else 1 - py
+    return pw - e["price"] - e["fee"] / e["contracts"]
+
+
+def simulate(evals: list[dict], weight: float = 1.0, threshold: float | None = 0.03, slip: float = SLIPPAGE,
+             pillars: bool = True, budget: float = BUDGET, lo: int = 0, hi: int | None = None) -> list[dict]:
+    """First qualifying check in each window becomes a ticket bought at ask + `slip`, held to the result.
+    `threshold` None = no edge rule; `pillars` False = skip pillars 1–3. `lo`/`hi` = window index range."""
+    picked: dict[str, dict] = {}
+    for e in evals:
+        if e["ticker"] in picked or e["i"] < lo or (hi is not None and e["i"] >= hi) or not e["other4"]:
+            continue
+        if pillars and not e["p123"]:
+            continue
+        ed = _edge(e, weight)
+        if threshold is not None and (ed is None or ed < threshold):
+            continue
+        picked[e["ticker"]] = {**e, "edge": ed}
+    out = []
+    for e in sorted(picked.values(), key=lambda x: x["close_ts"]):
+        fill = min(round(e["price"] + slip, 2), 0.99)
+        size = contracts_for(budget, fill)
         if size["contracts"] < 1:
-            return None
+            continue
         won = e["result"] == e["side"]
         pnl, r = settle_pnl(won, size["contracts"], size["cost"])
-        return {**e, "won": won, "pnl": pnl, "r": r, "cost": size["cost"], "contracts": size["contracts"]}
+        py = blend(e["engine_yes"], e["market_yes"], weight)
+        out.append({**e, "fill": fill, "won": won, "pnl": pnl, "r": r, "cost": size["cost"],
+                    "prob_win": py if e["side"] == "yes" else 1 - py})
+    return out
 
-    order = [f"edge ≥{th * 100:.0f}¢" for th in THRESHOLDS] + ["edge ≥3¢ only (no pillars 1–3)",
-                                                               "pillars 1–3 only (no edge rule)"]
-    results = []
-    for name in order:
-        tr = [t for t in (trade(e) for e in sorted(picks.get(name, {}).values(), key=lambda x: x["close_ts"])) if t]
-        results.append({"name": name, "live": name == "edge ≥3¢", **_stats(tr, span)})
-    eng = calibration.score([(e["prob_yes"], int(e["result"] == "yes")) for e in evals])
+
+def run(db_path: Path | None = None, days: float | None = None, budget: float = BUDGET,
+        now: float | None = None, min_h1: int = MIN_H1, progress=None, slippage: float = SLIPPAGE,
+        weight: float = 1.0, min_edge: float = 0.03, events: list | None = None) -> dict:
+    """Replay the rules over the downloaded history. Returns the report (also saved by `save`).
+    `weight` / `min_edge` = the live settings being judged (settings.py)."""
+    db = sqlite3.connect(db_path or config.DB_PATH)
+    db.row_factory = sqlite3.Row
+    try:
+        since = (now or time.time()) - days * 86400 if days else None
+        ws, quotes, bars = load(db, since)
+    finally:
+        db.close()
+    evals, used, skipped = _replay(ws, quotes, bars, budget, min_h1, events, progress)
+    n = len(used)
+    span = (used[-1]["close_ts"] - used[0]["open_ts"]) / 86400 if used else 0.0
+
+    def days_of(a, b):
+        return (used[b - 1]["close_ts"] - used[a]["open_ts"]) / 86400 if b > a else 0.0
+
+    def st(tr, a=0, b=None):
+        return _stats(tr, days_of(a, b if b is not None else n))
+
+    live_name = f"edge ≥{min_edge * 100:.0f}¢"
+    rows = [(f"edge ≥{th * 100:.0f}¢", th, True) for th in sorted(set(THRESHOLDS) | {min_edge})]
+    rows += [(f"edge ≥{min_edge * 100:.0f}¢ only (no pillars 1–3)", min_edge, False),
+             ("pillars 1–3 only (no edge rule)", None, True)]
+    results = [{"name": name, "live": name == live_name,
+                **st(simulate(evals, weight, th, slippage, pil, budget))} for name, th, pil in rows]
+    slip_rows = [{"slippage": sl, **st(simulate(evals, weight, min_edge, sl, True, budget))} for sl in SLIPPAGES]
+    weight_rows = []
+    for w in WEIGHTS:
+        sc = calibration.score([(blend(e["engine_yes"], e["market_yes"], w), int(e["result"] == "yes")) for e in evals])
+        weight_rows.append({"weight": w, "brier": sc["brier"], **st(simulate(evals, w, min_edge, slippage, True, budget))})
+
+    # walk-forward: choose weight × edge rule on the first part, judge it on the part it never saw
+    cut = int(n * TRAIN_SHARE)
+    wf = None
+    if n >= 30 and cut < n:
+        grid = []
+        for w in WEIGHTS:
+            for th in THRESHOLDS:
+                tr = _stats(simulate(evals, w, th, slippage, True, budget, 0, cut), days_of(0, cut))
+                grid.append({"weight": w, "threshold": th, **tr})
+        ok = [g for g in grid if g.get("trades", 0) >= MIN_TRAIN_TRADES]
+        best = max(ok, key=lambda g: (g["pnl_per_trade"], g["trades"])) if ok else None
+        wf = {"train": [used[0]["open_ts"], used[cut - 1]["close_ts"]], "test": [used[cut]["open_ts"], used[-1]["close_ts"]],
+              "train_windows": cut, "test_windows": n - cut, "grid": grid,
+              "live_train": _stats(simulate(evals, weight, min_edge, slippage, True, budget, 0, cut), days_of(0, cut)),
+              "live_test": st(simulate(evals, weight, min_edge, slippage, True, budget, cut), cut)}
+        if best:
+            wf["chosen"] = {"weight": best["weight"], "threshold": best["threshold"]}
+            wf["chosen_train"] = best
+            wf["chosen_test"] = st(simulate(evals, best["weight"], best["threshold"], slippage, True, budget, cut), cut)
+            t = wf["chosen_test"]
+            wf["recommend"] = bool(t.get("trades", 0) >= 30 and t["pnl_per_trade"] > 0 and
+                                   (not wf["live_test"].get("trades") or t["pnl_per_trade"] >= wf["live_test"]["pnl_per_trade"]))
+    eng = calibration.score([(e["engine_yes"], int(e["result"] == "yes")) for e in evals])
     mkt = calibration.score([(e["market_yes"], int(e["result"] == "yes")) for e in evals if e["market_yes"] is not None])
-    rep = {"ran_at": time.time(), "windows": len(used), "evals": len(evals), "days": span, "budget": budget,
+    rep = {"ran_at": time.time(), "windows": n, "evals": len(evals), "days": span, "budget": budget,
+           "slippage": slippage, "weight": weight, "min_edge": min_edge,
            "first": used[0]["open_ts"] if used else None, "last": used[-1]["close_ts"] if used else None,
-           "skipped": skipped, "strategies": results,
-           "calibration": {"engine": eng, "market": mkt}, "yes_rate": (sum(w["result"] == "yes" for w in used) / len(used)) if used else None}
+           "skipped": skipped, "strategies": results, "slippage_table": slip_rows, "weights": weight_rows,
+           "walk_forward": wf, "calibration": {"engine": eng, "market": mkt},
+           "yes_rate": (sum(w["result"] == "yes" for w in used) / n) if used else None}
     rep["verdict"] = verdict(rep)
     return rep
 
 
+def _money(x):
+    return "—" if x is None else f"{x:+.2f}$"
+
+
 def verdict(rep: dict) -> list[str]:
-    """Plain-English reading, deliberately cautious."""
+    """Plain-English reading, deliberately cautious. Leads with the unseen test stretch."""
     out = []
-    live = next((s for s in rep["strategies"] if s["live"]), {"trades": 0})
     if rep["windows"] == 0:
         return ["No usable windows. Download history first (run without --no-download)."]
-    n = live.get("trades", 0)
-    if n < 30:
-        out.append(f"The live rules (4/4, edge ≥3¢) fired only {n} time(s) in {rep['windows']} windows: "
-                   "far too few to say whether the edge is real. Download more days.")
-    elif live["ci_low"] is not None and live["ci_low"] > 0:
-        out.append(f"The live rules made {live['pnl']:+.2f}$ over {n} tickets ({live['pnl_per_trade']:+.2f}$ each) and the "
-                   "95% range stays above zero. Promising, not proof: fills and news days make real results worse.")
-    elif live["ci_high"] is not None and live["ci_high"] < 0:
-        out.append(f"The live rules lost {live['pnl']:+.2f}$ over {n} tickets, and the 95% range is below zero: "
-                   "on this history the edge is not real.")
-    else:
-        out.append(f"The live rules made {live['pnl']:+.2f}$ over {n} tickets, but the 95% range "
-                   f"({live['ci_low']:+.2f}$ to {live['ci_high']:+.2f}$ per ticket) includes zero: it can't be told apart from luck yet.")
+    slip = rep["slippage"] * 100
+    wf = rep.get("walk_forward")
+    if wf and wf["live_test"].get("trades"):
+        t = wf["live_test"]
+        if t["trades"] < 30:
+            out.append(f"On the unseen last third ({wf['test_windows']} windows) the live rules fired only {t['trades']} "
+                       "times: too few to judge. Download more days (90 is better than 30).")
+        elif t["ci_low"] is not None and t["ci_low"] > 0:
+            out.append(f"On the unseen last third, the live rules made {_money(t['pnl'])} over {t['trades']} tickets "
+                       f"({_money(t['pnl_per_trade'])} each, after fees and {slip:.0f}¢ slippage) and the 95% range stays "
+                       "above zero. That's the strongest evidence a backtest can give, and it's still not proof.")
+        elif t["ci_high"] is not None and t["ci_high"] < 0:
+            out.append(f"On the unseen last third, the live rules lost {_money(t['pnl'])} over {t['trades']} tickets after "
+                       f"fees and {slip:.0f}¢ slippage: the edge did not hold up out of sample.")
+        else:
+            out.append(f"On the unseen last third, the live rules made {_money(t['pnl'])} over {t['trades']} tickets "
+                       f"after fees and {slip:.0f}¢ slippage, but the 95% range ({_money(t['ci_low'])} to "
+                       f"{_money(t['ci_high'])} per ticket) includes zero: can't be told apart from luck.")
+    elif wf is None:
+        out.append("Too few windows for a train/test split. Download more days (90 recommended).")
+    live = next((s for s in rep["strategies"] if s["live"]), {"trades": 0})
+    if live.get("trades"):
+        st0 = next((r for r in rep["slippage_table"] if r["slippage"] == 0), {})
+        out.append(f"Whole period: {_money(live['pnl_per_trade'])} per ticket with {slip:.0f}¢ slippage vs "
+                   f"{_money(st0.get('pnl_per_trade'))} filled exactly at the quote. Every cent of slippage comes straight off the edge.")
+    if wf and wf.get("chosen"):
+        c, ct = wf["chosen"], wf["chosen_test"]
+        out.append(f"Best on the first two-thirds: engine weight {c['weight']:g}, edge ≥{c['threshold'] * 100:.0f}¢. "
+                   f"On the unseen third it made {_money(ct.get('pnl_per_trade'))} per ticket over {ct.get('trades', 0)} tickets"
+                   + (": worth trying (backtest --apply saves it)." if wf.get("recommend") else
+                      ": too few tickets to switch on (needs 30+), so keep the current settings." if ct.get("trades", 0) < 30 else
+                      ": not better out of sample, so keep the current settings."))
     e, m = rep["calibration"]["engine"], rep["calibration"]["market"]
     if e["brier"] is not None and m["brier"] is not None:
-        if abs(e["brier"] - m["brier"]) < 0.003:
-            out.append(f"The engine and Kalshi's prices were about equally calibrated (Brier {e['brier']:.3f} vs "
-                       f"{m['brier']:.3f}): the engine mostly agrees with the market, so most 'edges' it sees are small "
-                       "disagreements that may be noise.")
-        elif e["brier"] < m["brier"]:
-            out.append(f"The engine's chances were better calibrated than Kalshi's prices (Brier {e['brier']:.3f} vs "
-                       f"{m['brier']:.3f}, lower is better): there may be real information in it.")
-        else:
-            out.append(f"Kalshi's prices were better calibrated than the engine (Brier {m['brier']:.3f} vs "
-                       f"{e['brier']:.3f}). When the market already knows more, an 'edge' the engine sees is mostly noise.")
-    eo = next((s for s in rep["strategies"] if s["name"].startswith("edge ≥3¢ only")), {})
-    if eo.get("trades") and live.get("trades"):
-        better = live["pnl_per_trade"] > eo["pnl_per_trade"]
-        out.append(f"Pillars 1–3 {'helped' if better else 'did not help'}: {live['pnl_per_trade']:+.2f}$ per ticket with them "
-                   f"vs {eo['pnl_per_trade']:+.2f}$ with the edge rule alone.")
+        best_w = min(rep["weights"], key=lambda r: r["brier"] if r["brier"] is not None else 9)
+        word = "better" if e["brier"] < m["brier"] - 0.003 else ("about as good" if abs(e["brier"] - m["brier"]) < 0.003 else "worse")
+        out.append(f"Calibration: engine alone Brier {e['brier']:.3f}, Kalshi's price {m['brier']:.3f} (lower is better; the engine is {word}). "
+                   f"Blending them, weight {best_w['weight']:g} scored {best_w['brier']:.3f}.")
+    pil = next((s for s in rep["strategies"] if s["name"].startswith("pillars 1–3 only")), {})
+    if pil.get("trades"):
+        out.append(f"Pillars 1–3 without the edge rule: {_money(pil['pnl_per_trade'])} per ticket. The edge rule is what does the work.")
+    out.append(f"{rep['skipped'].get('news', 0)} windows touched a scheduled release or a volatility jump and were skipped, as live.")
     out.append("Paper only. Backtests flatter: treat this as a reason to keep paper trading, not to go live.")
     return out
 
@@ -246,25 +329,36 @@ def saved(path: Path | None = None) -> dict | None:
 
 
 def render(rep: dict) -> str:
-    def money(x):
-        return "—" if x is None else f"{x:+.2f}$"
-
     def pc(x):
         return "—" if x is None else f"{x:.0%}"
 
-    lines = [f"S33K3R v2 · Kalshi 15m backtest · {rep['windows']} windows over {rep['days']:.1f} days, "
-             f"${rep['budget']:.0f} per ticket, one ticket per window (paper)",
-             f"Skipped: {rep['skipped']['no_quotes']} without Kalshi prices, {rep['skipped']['short_history']} with too "
-             f"little trend history, {rep['skipped']['no_candles']} with candle gaps", "",
-             f"{'Rule':<34}{'Trades':>7}{'Win%':>7}{'Avg ask':>9}{'Engine':>8}{'P&L':>10}{'Per ticket':>12}{'95% range':>20}{'Avg R':>8}{'Max DD':>9}"]
-    for s in rep["strategies"]:
-        name = s["name"] + ("  ← live rules" if s["live"] else "")
+    def row(name, s):
         if not s.get("trades"):
-            lines.append(f"{name:<34}{0:>7}")
-            continue
-        rng = f"{money(s['ci_low'])} … {money(s['ci_high'])}"
-        lines.append(f"{name:<34}{s['trades']:>7}{pc(s['win_rate']):>7}{s['avg_price'] * 100:>8.0f}¢{pc(s['avg_engine']):>8}"
-                     f"{money(s['pnl']):>10}{money(s['pnl_per_trade']):>12}{rng:>20}{s['avg_r']:>+8.2f}{s['max_drawdown']:>8.2f}$")
+            return f"{name:<38}{0:>7}"
+        rng = f"{_money(s['ci_low'])} … {_money(s['ci_high'])}"
+        return (f"{name:<38}{s['trades']:>7}{pc(s['win_rate']):>7}{s['avg_price'] * 100:>8.0f}¢{_money(s['pnl']):>11}"
+                f"{_money(s['pnl_per_trade']):>12}{rng:>20}{s['max_drawdown']:>9.2f}$")
+
+    head = f"{'':<38}{'Trades':>7}{'Win%':>7}{'Avg ask':>9}{'P&L':>11}{'Per ticket':>12}{'95% range':>20}{'Max DD':>10}"
+    sk = rep["skipped"]
+    lines = [f"S33K3R v2 · Kalshi 15m backtest · {rep['windows']} windows over {rep['days']:.1f} days · ${rep['budget']:.0f} per "
+             f"ticket · fees + {rep['slippage'] * 100:.0f}¢ slippage · engine weight {rep['weight']:g} (paper)",
+             f"Skipped: {sk['no_quotes']} without Kalshi prices, {sk['short_history']} with too little trend history, "
+             f"{sk['no_candles']} with candle gaps; {sk.get('news', 0)} windows hit a news/volatility skip", ""]
+    wf = rep.get("walk_forward")
+    if wf:
+        day = lambda t: time.strftime("%b %d", time.localtime(t))  # noqa: E731
+        lines += [f"OUT OF SAMPLE: rules picked on {day(wf['train'][0])}–{day(wf['train'][1])} ({wf['train_windows']} windows), "
+                  f"tested on {day(wf['test'][0])}–{day(wf['test'][1])} ({wf['test_windows']} windows)", head,
+                  row("live rules, unseen third", wf["live_test"])]
+        if wf.get("chosen"):
+            c = wf["chosen"]
+            lines.append(row(f"best on 2/3 (w {c['weight']:g}, ≥{c['threshold'] * 100:.0f}¢), unseen", wf["chosen_test"]))
+        lines.append("")
+    lines += ["WHOLE PERIOD", head] + [row(s["name"] + ("  ← live" if s["live"] else ""), s) for s in rep["strategies"]]
+    lines += ["", "SLIPPAGE (live rules)", head] + [row(f"{r['slippage'] * 100:.0f}¢ worse than quoted", r) for r in rep["slippage_table"]]
+    lines += ["", "ENGINE vs KALSHI BLEND (live edge rule)", head + "   Brier"]
+    lines += [row(f"engine weight {r['weight']:g}", r) + (f"   {r['brier']:.3f}" if r["brier"] is not None else "") for r in rep["weights"]]
     lines += ["", "Calibration (every minute checked): when the favoured side was given X%, it won Y%"]
     for label, sc in (("Engine", rep["calibration"]["engine"]), ("Kalshi price", rep["calibration"]["market"])):
         if not sc["n"]:
@@ -273,6 +367,6 @@ def render(rep: dict) -> str:
         lines += [f"     said {b['lo']:.0%}–{b['hi']:.0%}: avg {b['predicted']:.0%} → won {b['actual']:.0%} ({b['n']})"
                   for b in sc["bins"]]
     lines += ["", "Reading:"] + [f"  - {x}" for x in rep["verdict"]]
-    lines += ["", "Not modelled: real fills/slippage (quotes are 1-minute closes), Kalshi's settlement index (Coinbase "
-              "candles stand in), the macro-news tick (all windows count as clear), the daily and 2-loss locks."]
+    lines += ["", "Not modelled: order-book depth (slippage is a flat guess), Kalshi's settlement index, unscheduled news "
+              "beyond the volatility filter, the daily and 2-loss locks."]
     return "\n".join(lines)
