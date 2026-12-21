@@ -125,7 +125,9 @@ python -m s33k3r.kalshi15 research
 
 It uses the history the backtest downloaded and tests six ways of trading these windows: the live rules,
 option pricing on its own, buying when Kalshi lags a fast BTC move, 90–98¢ favourites in the last minutes,
-limit orders at the bid, and a combination. Each one picks its settings on the first two-thirds of the days and
+limit orders at the bid, a combination, the live rules restricted to their best-looking slices (YES only,
+noon–6 pm New York time, cheaper contracts: every slice is listed on both stretches), and fading an
+overreaction (betting on a snap-back after BTC and Kalshi's price both jump). Each one picks its settings on the first two-thirds of the days and
 is judged on the last third, after fees and 1¢ slippage. It also shows where the live rules win and lose (by
 price, minutes left, hour and edge size). The dashboard's **Edge research** panel shows the last run.
 

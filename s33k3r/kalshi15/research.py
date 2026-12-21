@@ -149,6 +149,59 @@ def limit_orders(th, quotes):
     return pick
 
 
+def _live(e, min_edge=0.03):
+    ed = B._edge(e, 1.0)
+    return (e["side"], e["price"], TAKER) if e["p123"] and e["other4"] and ed is not None and ed >= min_edge else None
+
+
+SLICE_HOURS = (12, 18)                # noon to 6 pm New York time
+
+
+def sliced(yes_only: bool, afternoon: bool, max_price: float | None):
+    """The live rules, only inside the slices that looked best over the whole history (YES side, noon–6 pm ET,
+    cheaper contracts). Picked on the first 2/3 and judged on the last 1/3 like everything else, but the slices
+    themselves were spotted on the full history, so a pass here still needs live paper results to confirm."""
+    def pick(e):
+        got = _live(e)
+        if not got:
+            return None
+        if yes_only and got[0] != "yes":
+            return None
+        if afternoon and not (SLICE_HOURS[0] <= e.get("hour", -1) < SLICE_HOURS[1]):
+            return None
+        if max_price is not None and got[1] > max_price:
+            return None
+        return got
+    return pick
+
+
+def slice_label(yes_only, afternoon, max_price):
+    parts = (["YES only"] if yes_only else []) + (["noon–6pm ET"] if afternoon else []) + \
+        ([f"ask ≤{max_price * 100:.0f}¢"] if max_price is not None else [])
+    return ", ".join(parts) or "no filter"
+
+
+SLICE_GRID = [(y, a, m) for y in (False, True) for a in (False, True) for m in (None, 0.75, 0.60)
+              if (y, a, m) != (False, False, None)]
+
+
+def fade(k: float, c: float):
+    """Fade an overreaction: BTC jumped at least k × 1m ATR in the last minute AND Kalshi's mid jumped at least
+    c the same way. Bet on the snap-back: buy the other side (10–90¢)."""
+    def pick(e):
+        if abs(e["mv1"]) < k or e["mid_prev"] is None or e["market_yes"] is None:
+            return None
+        up = e["mv1"] > 0
+        moved = (e["market_yes"] - e["mid_prev"]) * (1 if up else -1)
+        if moved < c:
+            return None
+        side = "no" if up else "yes"
+        ya, na = _asks(e)
+        ask = ya if side == "yes" else na
+        return (side, ask, TAKER) if ask and 0.10 <= ask <= 0.90 else None
+    return pick
+
+
 # --------------------------------------------------------------------------------- evaluation
 def _trades(picks, slip):
     out = []
@@ -183,6 +236,14 @@ def walk_forward(name, evals, n, grid, slip, days_of):
     label, pick, train = max(ok, key=lambda r: r[2]["pnl_per_trade"])
     test = B._stats(_trades(_first(evals, pick, cut), slip), days_of(cut, n))
     return {"name": name, "params": label, "train": train, "test": test, "verdict": _judge(test)}
+
+
+def _split(evals, pick, n, slip, days_of) -> dict:
+    """Every slice on both stretches, not just the one the walk-forward picked, so you can see if any is steady."""
+    cut = int(n * B.TRAIN_SHARE)
+    train = B._stats(_trades(_first(evals, pick, 0, cut), slip), days_of(0, cut))
+    test = B._stats(_trades(_first(evals, pick, cut), slip), days_of(cut, n))
+    return {"train": train, "test": test, "verdict": _judge(test)}
 
 
 def breakdown(trades: list[dict]) -> dict:
@@ -278,9 +339,7 @@ def run(db_path: Path | None = None, days: float | None = None, min_h1: int = B.
     def days_of(a, b):
         return (used[b - 1]["close_ts"] - used[a]["open_ts"]) / 86400 if b > a else 0.0
 
-    def live(e):
-        ed = B._edge(e, 1.0)
-        return (e["side"], e["price"], TAKER) if e["p123"] and e["other4"] and ed is not None and ed >= 0.03 else None
+    live = _live
 
     ideas = []
     if n >= 30:
@@ -298,7 +357,15 @@ def run(db_path: Path | None = None, days: float | None = None, min_h1: int = B.
             walk_forward("Combo: option edge + price lag", evals, n,
                          [(f"edge ≥{t * 100:.0f}¢, move ≥{k}× ATR", combo(t, k)) for t in (0.01, 0.03) for k in (1.0, 1.5)],
                          slip, days_of),
+            walk_forward("Live rules in the best slices", evals, n,
+                         [(slice_label(*g), sliced(*g)) for g in SLICE_GRID], slip, days_of),
+            walk_forward("Fade an overreaction (bet on the snap-back)", evals, n,
+                         [(f"BTC ≥{k}× ATR, Kalshi ≥{c * 100:.0f}¢ same way", fade(k, c))
+                          for k in (1.0, 1.5, 2.0, 3.0) for c in (0.05, 0.10, 0.15)], slip, days_of),
         ]
+        rep_slices = [{"params": slice_label(*g), **_split(evals, sliced(*g), n, slip, days_of)} for g in SLICE_GRID]
+    else:
+        rep_slices = []
     live_trades = []
     for e, side, price, rate in _first(evals, live):
         t = _ticket(e, side, price, rate, slip)
@@ -307,7 +374,7 @@ def run(db_path: Path | None = None, days: float | None = None, min_h1: int = B.
             live_trades.append(t)
     rep = {"ran_at": time.time(), "windows": n, "days": days_of(0, n) if n else 0, "slippage": slip,
            "first": used[0]["open_ts"] if used else None, "last": used[-1]["close_ts"] if used else None,
-           "ideas": ideas, "breakdown": breakdown(live_trades), "tick_lab": lab}
+           "ideas": ideas, "slices": rep_slices, "breakdown": breakdown(live_trades), "tick_lab": lab}
     rep["verdict"] = verdict(rep)
     rep["edge_proven"] = any(i["verdict"] == "holds up" for i in ideas)
     return rep
@@ -364,6 +431,13 @@ def render(rep: dict) -> str:
         wr = f"{te['win_rate']:.0%}" if te.get("trades") else "—"
         lines.append(f"{i['name']:<34}{str(i['params'] or '—'):<26}{m(tr.get('pnl_per_trade')):>15}{te.get('trades', 0):>13}"
                      f"{wr:>10}{m(te.get('pnl_per_trade')):>14}{rng:>20}  {i['verdict']}")
+    if rep.get("slices"):
+        lines += ["", "Every slice of the live rules, first 2/3 vs unseen last 1/3:"]
+        for x in rep["slices"]:
+            tr, te = x["train"], x["test"]
+            rng = f"{m(te.get('ci_low'))} … {m(te.get('ci_high'))}" if te.get("trades") else ""
+            lines.append(f"  {x['params']:<36} train {tr.get('trades', 0):>4} tix {m(tr.get('pnl_per_trade')):>7} | "
+                         f"unseen {te.get('trades', 0):>4} tix {m(te.get('pnl_per_trade')):>7} {rng:>18}  {x['verdict']}")
     lines += ["", "Where the live rules win and lose (whole period):"]
     for key, title in (("price", "Price paid"), ("minutes_left", "Minutes left"), ("hour_et", "Hour (New York)"),
                        ("edge", "Engine edge"), ("side", "Side")):
