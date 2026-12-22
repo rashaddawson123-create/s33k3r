@@ -11,7 +11,7 @@ The side is set by where price sits against the strike: at or above → YES, bel
                   the last minute gave back no more than half of that, and 1m RSI(14) isn't extreme.
 4. Edge & sanity  engine chance − Kalshi ask − fee ≥ 3¢ per contract; ask ≤ 90¢; 1–14 minutes left;
                   at least 1 contract fits the budget; exchanges agree; data fresh; no scheduled release or
-                  volatility jump (news.py); macro news cleared by you.
+                  volatility jump (news.py, automatic).
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def momentum(side: str, m1: list[dict], atr1: float | None) -> Pillar:
 
 
 def edge(side: str, prob_win: float, ask: float | None, size: dict, edge_val: float | None, secs_left: float,
-         quotes: dict[str, float], data_age: float, news_clear: bool, news_block: str | None = None,
+         quotes: dict[str, float], data_age: float, news_block: str | None = None,
          min_edge: float = MIN_EDGE) -> Pillar:
     spread = (max(quotes.values()) - min(quotes.values())) / statistics.median(quotes.values()) * 100 \
         if len(quotes) >= 2 else None
@@ -128,8 +128,5 @@ def edge(side: str, prob_win: float, ask: float | None, size: dict, edge_val: fl
         return Pillar(NAMES[3], False, f"price data is {data_age / 60:.0f} min old", "fresh data", data)
     if news_block:
         return Pillar(NAMES[3], False, f"skipped: {news_block}", "the next window after it", data)
-    if not news_clear:
-        return Pillar(NAMES[3], False, f"edge +{edge_val * 100:.1f}¢ OK, but macro calendar not confirmed clear",
-                      "confirm no CPI/FOMC/NFP etc. before this window closes (tick the news box / --news-clear)", data)
     return Pillar(NAMES[3], True, f"engine {prob_win:.0%} vs {S} {ask * 100:.0f}¢ → edge +{edge_val * 100:.1f}¢ "
-                  f"after fees, {secs_left / 60:.1f} min left, spread {spread:.3f}%, news clear", data=data)
+                  f"after fees, {secs_left / 60:.1f} min left, spread {spread:.3f}%, no scheduled news", data=data)

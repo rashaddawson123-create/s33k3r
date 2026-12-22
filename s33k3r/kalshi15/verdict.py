@@ -36,7 +36,7 @@ class KVerdict:
         return sum(p.passed for p in self.pillars)
 
 
-def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | None = None,
+def evaluate(d: dict, cfg: RiskConfig, now: float | None = None,
              locked: bool = False, lock_reason: str = "", budget: float | None = None,
              htf_ctx: dict | None = None, engine_weight: float = 1.0, events: list | None = None,
              news_filter: bool = True, min_edge: float = K.MIN_EDGE) -> KVerdict:
@@ -87,7 +87,7 @@ def evaluate(d: dict, cfg: RiskConfig, news_clear: bool = False, now: float | No
     ps = [K.htf(side, SP.closed(d["h1"], 3600, now), SP.closed(d["h4"], 14400, now), price, htf_ctx),
           K.strike_buffer(side, price, strike, atr1),
           K.momentum(side, m1, atr1),
-          K.edge(side, prob_win, ask, size, edge, secs_left, quotes, data_age, news_clear,
+          K.edge(side, prob_win, ask, size, edge, secs_left, quotes, data_age,
                  news.blocked(m["open_ts"], m["close_ts"], m1, events) if news_filter else None, min_edge)]
     plan = {"ticker": m["ticker"], "side": side, "price": ask, **size, "prob_yes": prob_yes, "prob_win": prob_win,
             "engine_yes": engine_yes, "market_yes": mkt_yes, "engine_weight": engine_weight,

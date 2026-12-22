@@ -88,7 +88,7 @@ def test_momentum_rejects_overextended_rsi():
 
 def _edge(**kw):
     a = dict(side="yes", prob_win=0.75, ask=0.62, size=contracts_for(10, 0.62), edge_val=0.11, secs_left=400,
-             quotes={"a": 100.0, "b": 100.01}, data_age=30, news_clear=True)
+             quotes={"a": 100.0, "b": 100.01}, data_age=30)
     return K.edge(**{**a, **kw})
 
 
@@ -98,7 +98,7 @@ def test_edge_pillar():
     assert "thin" in _edge(ask=0.93, edge_val=0.04).reason
     assert "left" in _edge(secs_left=30).reason
     assert "just opened" in _edge(secs_left=880).reason
-    assert "macro" in _edge(news_clear=False).reason
+    assert "skipped: FOMC" in _edge(news_block="FOMC").reason
     assert "nobody is selling" in _edge(ask=None).reason
     assert "disagree" in _edge(quotes={"a": 100.0, "b": 100.5}).reason
 
@@ -131,7 +131,7 @@ def trend_up(monkeypatch):
 
 
 def test_buy_yes_when_all_four_pass(trend_up):
-    v = V.evaluate(_data(UP, _mk()), RiskConfig(), news_clear=True, now=NOW)
+    v = V.evaluate(_data(UP, _mk()), RiskConfig(), now=NOW)
     assert v.call == "BUY YES" and v.score == 4
     p = v.plan
     assert p["side"] == "yes" and p["price"] == 0.60 and p["cost"] <= 10 and p["edge"] >= K.MIN_EDGE
@@ -140,10 +140,11 @@ def test_buy_yes_when_all_four_pass(trend_up):
 
 
 def test_no_trade_names_the_missing_factor(trend_up):
-    v = V.evaluate(_data(UP, _mk(yes_ask=0.97, no_ask=0.05)), RiskConfig(), news_clear=True, now=NOW)
+    v = V.evaluate(_data(UP, _mk(yes_ask=0.97, no_ask=0.05)), RiskConfig(), now=NOW)
     assert v.call == "NO TRADE" and v.missing.startswith("Edge") and v.wait_for
-    v = V.evaluate(_data(UP, _mk()), RiskConfig(), news_clear=False, now=NOW)
-    assert v.call == "NO TRADE" and "macro" in v.missing
+    event = (datetime.fromtimestamp(NOW, V.news.ET), "CPI")
+    v = V.evaluate(_data(UP, _mk()), RiskConfig(), now=NOW, events=[event])        # scheduled news blocks a manual check
+    assert v.call == "NO TRADE" and "CPI" in v.missing
     assert "Valid later if" in card.render(v)
 
 
@@ -158,7 +159,7 @@ def test_no_open_window_and_lock():
 def test_sim_verdicts_are_well_formed():
     for i in range(25):
         d = data.simulated(now=NOW + 33 * i)
-        v = V.evaluate(d, RiskConfig(), news_clear=True)
+        v = V.evaluate(d, RiskConfig())
         assert v.call in ("BUY YES", "BUY NO", "NO TRADE") and len(v.pillars) == 4
         if v.call.startswith("BUY"):
             assert v.score == 4 and v.plan["cost"] <= 10 and v.plan["edge"] >= K.MIN_EDGE
@@ -168,7 +169,7 @@ def test_sim_verdicts_are_well_formed():
 
 # ---------------------------------------------------------------------- paper tickets
 def _buy(trend_up_fixture=None):
-    return V.evaluate(_data(UP, _mk()), RiskConfig(), news_clear=True, now=NOW)
+    return V.evaluate(_data(UP, _mk()), RiskConfig(), now=NOW)
 
 
 def test_paper_ticket_lifecycle_and_two_loss_lock(trend_up):
@@ -262,7 +263,7 @@ def client():
 def test_kalshi_is_the_default_page_and_spot_still_works(client):
     assert "Kalshi 15m" in client.get("/").text
     assert "S33K3R v2 · Spot" in client.get("/spot").text
-    d = client.get("/api/kalshi/check?sim=true&news_clear=true").json()
+    d = client.get("/api/kalshi/check?sim=true").json()
     assert d["verdict"]["call"] in ("BUY YES", "BUY NO", "NO TRADE") and d["candles"]
     assert d["asset"]["series"] == "KXBTC15M" and d["account"]["risk_usd"] == 10 and d["ticket"] is None
 
@@ -270,11 +271,14 @@ def test_kalshi_is_the_default_page_and_spot_still_works(client):
 def test_dashboard_take_and_settle(client, monkeypatch, trend_up):
     monkeypatch.setattr("s33k3r.kalshi15.web.data.simulated", lambda asset=None: _data(UP, _mk()))
     monkeypatch.setattr("s33k3r.kalshi15.verdict.time.time", lambda: NOW)
-    r = client.post("/api/kalshi/take", json={"sim": True, "news_clear": False})
+    monkeypatch.setattr("s33k3r.kalshi15.verdict.news.blocked", lambda *a: "CPI")
+    r = client.post("/api/kalshi/take", json={"sim": True})
     assert r.status_code == 409 and "NO TRADE" in r.json()["detail"]
-    r = client.post("/api/kalshi/take", json={"sim": True, "news_clear": True})
+    monkeypatch.setattr("s33k3r.kalshi15.verdict.news.blocked", lambda *a: None)
+    assert "macro news" not in client.get("/").text
+    r = client.post("/api/kalshi/take", json={"sim": True})
     assert r.status_code == 200 and r.json()["ticket"]["side"] == "yes"
-    assert client.post("/api/kalshi/take", json={"sim": True, "news_clear": True}).status_code == 409
+    assert client.post("/api/kalshi/take", json={"sim": True}).status_code == 409
     assert client.post("/api/kalshi/settle", json={"emotion": 2, "lesson": "x"}).status_code == 400  # sim: pick result
     monkeypatch.setattr("s33k3r.kalshi15.paper.time.time", lambda: CLOSE + 10)
     r = client.post("/api/kalshi/settle", json={"result": "yes", "emotion": 2, "lesson": "held it", "rule_followed": True})

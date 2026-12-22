@@ -29,10 +29,12 @@ def test_830_release_windows_on_weekdays_only():
 def test_fomc_days_and_added_events(tmp_path):
     assert "FOMC" in news.scheduled(*win(2026, 12, 9, 14, 15))
     assert news.scheduled(*win(2026, 12, 10, 14, 15)) is None
-    (tmp_path / "news_days.csv").write_text("# date time label\n2027-01-27 14:00 FOMC\nbad line\n")
+    assert "FOMC" in news.scheduled(*win(2027, 1, 27, 14, 0)) and "FOMC" in news.scheduled(*win(2027, 11, 17, 14, 0))
+    assert news.scheduled(*win(2027, 10, 27, 14, 0)) is None            # strategy meeting, no rate decision
+    (tmp_path / "news_days.csv").write_text("# date time label\n2028-01-26 14:00 FOMC\nbad line\n")
     ev = news.extra_events()
-    assert len(ev) == 1 and "FOMC at 14:00" in news.scheduled(*win(2027, 1, 27, 14, 30), ev)
-    assert news.scheduled(*win(2027, 1, 27, 15, 0), ev) is None
+    assert len(ev) == 1 and "FOMC at 14:00" in news.scheduled(*win(2028, 1, 26, 14, 30), ev)
+    assert news.scheduled(*win(2028, 1, 26, 15, 0), ev) is None
 
 
 def test_volatility_jump():

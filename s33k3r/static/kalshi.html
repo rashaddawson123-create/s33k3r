@@ -36,7 +36,6 @@
   <span class="badge paper">PAPER · NO REAL ORDERS</span>
   <div class="grow"></div>
   <div class="controls">
-    <label class="check"><input type="checkbox" id="news"> No major macro news before this window closes</label>
     <label class="check"><input type="checkbox" id="auto" checked> Auto-check every 20s</label>
     <div class="seg" role="group" aria-label="Data source">
       <button type="button" id="srcLive" aria-pressed="true">Live</button>
@@ -96,6 +95,7 @@
           <li>YES pays $1 if <span id="assetName3">BTC</span> settles at or above the strike when the window ends; NO pays $1 if below.</li>
           <li>You pay the price (e.g. 62¢) per contract. That's the most you can lose: there is no stop-loss.</li>
           <li>The engine only says BUY when its chance beats Kalshi's price by 3¢+ after fees and all 4 pillars pass.</li>
+          <li>It skips windows around US data releases (8:30 a.m. New York), Fed decisions and sudden volatility by itself.</li>
         </ul>
       </div>
     </section>
@@ -212,7 +212,6 @@ function setSource(isSim) { sim = isSim; $("srcLive").setAttribute("aria-pressed
 $("srcLive").addEventListener("click", () => { setSource(false); run(); });
 $("srcSim").addEventListener("click", () => { setSource(true); run(); });
 $("run").addEventListener("click", () => run());
-$("news").addEventListener("change", () => last && run());
 setInterval(() => { if ($("auto").checked && !busy && !document.hidden) run(); }, 20000);
 
 // countdown to the window close, ticking between checks
@@ -488,7 +487,7 @@ Journal.init({tbody: $("journal"), stats: $("stats"), onChange: d => d.account &
 async function run() {
   busy = true; $("run").disabled = true; $("run").textContent = "Checking…"; $("dot").className = "dot warn";
   try {
-    const r = await fetch(`/api/kalshi/check?sim=${sim}&news_clear=${$("news").checked}`);
+    const r = await fetch(`/api/kalshi/check?sim=${sim}`);
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
     last = d; clockSkew = d.checked_at - Date.now() / 1000; $("err").hidden = true;
@@ -527,7 +526,7 @@ async function post(url, body) {
 $("take").addEventListener("click", async () => {
   $("take").disabled = true;
   try {
-    const d = await post("/api/kalshi/take", {sim, news_clear: $("news").checked});
+    const d = await post("/api/kalshi/take", {sim});
     $("takeMsg").textContent = `Recorded: ${d.ticket.contracts} × ${d.ticket.side.toUpperCase()} at ${cents(d.ticket.price)}. Hold to the close, then settle below.`;
     drawTicket(d.ticket); drawAccount(d.account);
   } catch (e) { $("takeMsg").textContent = "Not recorded: " + e.message; run(); }
