@@ -137,14 +137,14 @@ def _replay(ws, quotes, bars, budget, min_h1, events, progress):
                    "no_ask": round(1 - yb, 4) if yb and 0 < yb < 1 else None}
             c = m1[-1]["c"]
             d = {"m1": m1, "h1": [], "h4": [], "quotes": {"a": c, "b": c}, "market": mkt, "now": t_now}
-            v = evaluate(d, cfg, news_clear=True, now=t_now, budget=budget, htf_ctx=ctx_cache[jj], events=events)
+            v = evaluate(d, cfg, now=t_now, budget=budget, htf_ctx=ctx_cache[jj], events=events)
             p = v.plan
             had = True
             blocked = news.blocked(w["open_ts"], w["close_ts"], SP.closed(m1, 60, t_now), events)
             news_hit = news_hit or bool(blocked)
             # pillar 4 without its edge test: everything else it checks (ask ≤90¢, time left, size, news)
             other4 = p["price"] is not None and K.edge(p["side"], p["prob_win"], p["price"], p, 1.0,
-                                                       p["secs_left"], d["quotes"], 0, True, blocked).passed
+                                                       p["secs_left"], d["quotes"], 0, blocked).passed
             atr1 = SP.atr(m1) or 0.0
             pq = wq.get(left + 60)
             evals.append({"i": len(used), "ticker": w["ticker"], "close_ts": w["close_ts"], "left": left,

@@ -70,12 +70,12 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
 
     app.router.on_startup.append(start_background)
 
-    async def check(sim: bool, news_clear: bool, asset: str) -> tuple[KVerdict, dict | None]:
+    async def check(sim: bool, asset: str) -> tuple[KVerdict, dict | None]:
         st = journal.state()
         if st["locked"]:
             return evaluate({}, st["risk_cfg"], locked=True, lock_reason=st["lock_reason"]), None
         d = await load(sim, asset)
-        v = evaluate(d, st["risk_cfg"], news_clear=news_clear, **settings.evaluate_kwargs(),
+        v = evaluate(d, st["risk_cfg"], **settings.evaluate_kwargs(),
                      events=news.extra_events())
         if not sim:
             calibration.record(v.plan, v.call, v.score)      # live checks only: for the calibration chart
@@ -83,13 +83,13 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         return v, d
 
     @app.get("/api/kalshi/check")
-    async def kalshi_check(sim: bool = sim_default, news_clear: bool = False, asset: str = assets.DEFAULT):
+    async def kalshi_check(sim: bool = sim_default, asset: str = assets.DEFAULT):
         try:
             a = assets.get(asset)
         except ValueError as e:
             raise HTTPException(400, str(e))
         settled = await auto_settle()
-        v, d = await check(sim, news_clear, a.key)
+        v, d = await check(sim, a.key)
         sb = v.pillars[1].data if len(v.pillars) > 1 else {}
         buffer = {"up": sb["strike"] + sb["atr_1m"], "down": sb["strike"] - sb["atr_1m"]} if sb.get("atr_1m") else None
         return {"buffer": buffer, "verdict": verdict_json(v), "candles": _bars(d["m1"][-CHART_BARS:]) if d else [],
@@ -103,7 +103,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
     async def kalshi_take(body: dict = Body(default={})):
         sim, asset = bool(body.get("sim", sim_default)), str(body.get("asset", assets.DEFAULT))
         # always a fresh server-side check: the page can't paper-trade a verdict the engine didn't just give
-        v, _ = await check(sim, bool(body.get("news_clear")), asset)
+        v, _ = await check(sim, asset)
         try:
             t = paper.take(v, sim=sim)
         except RiskRuleError as e:

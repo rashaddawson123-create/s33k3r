@@ -1,7 +1,7 @@
 """S33K3R v2 · Kalshi 15-minute mode command line (paper trading only, never places orders).
 
-    python -m s33k3r.kalshi15 check [--news-clear] [--sim] [--json]   # verdict card for the window open now
-    python -m s33k3r.kalshi15 take  [--news-clear] [--sim]            # re-check; on BUY, record a paper ticket
+    python -m s33k3r.kalshi15 check [--sim] [--json]                   # verdict card for the window open now
+    python -m s33k3r.kalshi15 take  [--sim]                            # re-check; on BUY, record a paper ticket
     python -m s33k3r.kalshi15 settle --emotion 2 --lesson "..." [--result yes|no] [--rule-followed y]
     python -m s33k3r.kalshi15 cancel                                   # drop a ticket you didn't take (window still open)
     python -m s33k3r.kalshi15 status                                   # account, lock and the open ticket
@@ -13,7 +13,7 @@
     python -m s33k3r.kalshi15 track                                    # paper tickets vs the backtest
     python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
     python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
-    python -m s33k3r.kalshi15 watch [--news-clear]                     # check every 20s without the browser
+    python -m s33k3r.kalshi15 watch                                    # check every 20s without the browser
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim] [--auto]     # dashboard; --auto = v2 paper trades by itself
     python -m s33k3r.kalshi15 auto [--off]                             # the auto paper trader's results
     python -m s33k3r.kalshi15 golive                                   # what still keeps real money locked
@@ -57,7 +57,7 @@ def _verdict(a) -> tuple[KVerdict | None, dict]:
     except (spot_data.CandleError, data.KalshiError) as e:
         print(f"No data ({e}). Check the connection and try again, or add --sim for a demo.", file=sys.stderr)
         return None, st
-    v = evaluate(d, st["risk_cfg"], news_clear=a.news_clear, **settings.evaluate_kwargs(),
+    v = evaluate(d, st["risk_cfg"], **settings.evaluate_kwargs(),
                  events=news.extra_events())
     if not a.sim:
         calibration.record(v.plan, v.call, v.score)
@@ -236,10 +236,6 @@ def _watch(a) -> int:
     s = alerts.settings()
     print(f"Watching {assets.get(a.asset).name} Kalshi 15m windows every {a.every}s (paper only). "
           f"Phone alerts: {'ON' if s['on'] else 'OFF (run alerts --setup)'}. Ctrl+C to stop.")
-    if not a.news_clear:
-        print("Note: without --news-clear pillar 4 always fails, so there will be no 4/4 and no alerts.")
-    else:
-        print("You said the macro calendar is clear. Re-start without --news-clear before CPI/FOMC/jobs days.")
     try:
         while True:
             v, st = _verdict(a)
@@ -365,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, hlp in (("check", "verdict card for the window open now"),
                       ("take", "re-check and, on BUY YES / BUY NO, record a paper ticket")):
         c = sub.add_parser(name, help=hlp)
-        c.add_argument("--news-clear", action="store_true", help="you checked: no major macro news before the close")
+        c.add_argument("--news-clear", action="store_true", help=argparse.SUPPRESS)   # old habit: accepted, does nothing
         c.add_argument("--sim", action="store_true", help="simulated market (offline demo)")
         c.add_argument("--asset", default=assets.DEFAULT, choices=list(assets.ASSETS))
         if name == "check":
@@ -394,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     al.add_argument("--test", action="store_true", help="send a test notification")
     al.add_argument("--off", action="store_true", help="stop sending alerts")
     wt = sub.add_parser("watch", help="keep checking without the browser; alert on 4/4; auto-log tickets")
-    wt.add_argument("--news-clear", action="store_true", help="you checked: no major macro news while this runs")
+    wt.add_argument("--news-clear", action="store_true", help=argparse.SUPPRESS)
     wt.add_argument("--every", type=int, default=20, help="seconds between checks (default 20)")
     wt.add_argument("--asset", default=assets.DEFAULT, choices=list(assets.ASSETS))
     wt.set_defaults(sim=False)

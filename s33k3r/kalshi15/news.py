@@ -1,12 +1,13 @@
-"""Automatic news and volatility filter for pillar 4 (on top of your manual "news clear" tick).
+"""Automatic news and volatility filter for pillar 4. It applies to your own checks, the auto paper trader and the
+backtest alike; there is nothing to tick.
 
 A 15-minute window is skipped when it touches a scheduled US release, or when Bitcoin just jumped:
 
 - 8:30 a.m. New York time, every weekday: CPI, jobs report (NFP), PPI, retail sales, jobless claims and
   GDP all land at 8:30. Windows overlapping 8:20–8:45 ET are skipped (two windows a day).
 - FOMC decision days: the 2:00 p.m. statement and 2:30 press conference. Windows overlapping 1:55–3:00 ET
-  are skipped. The 2025–2026 dates are built in (from the Federal Reserve's published calendar: check
-  federalreserve.gov/monetarypolicy/fomccalendars.htm). Add later ones, or any other event, to
+  are skipped. The 2025–2027 dates are built in (from the Federal Reserve's published calendar, with the 2027
+  schedule as revised on 2026-11-12: check federalreserve.gov/monetarypolicy/fomccalendars.htm). Add later ones, or any other event, to
   data/spot/news_days.csv, one per line:  2027-01-27 14:00 FOMC   (date, New York time, label)
   An added event blocks windows from 10 minutes before to 45 minutes after its time.
 - Volatility jump: the last 15 one-minute candles' ATR is more than 2.5× the typical one-minute range of
@@ -31,6 +32,8 @@ JUMP_RATIO = 2.5
 FOMC_DAYS = {  # decision (second) day of each scheduled meeting
     "2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18", "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
     "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+    # no 2027-10-27: that meeting is about long-run strategy and announces no rate decision
+    "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17",
 }
 
 

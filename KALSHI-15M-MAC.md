@@ -52,8 +52,8 @@ If there's no internet, or you just want to see how it works, start it on fake d
 
 ## Using the page
 
-1. Look at the economic calendar (CPI, FOMC, jobs report and so on). If nothing big lands before the current
-   window closes, tick **No major macro news before this window closes**. Until you tick it, pillar 4 fails.
+1. There's nothing to tick for news: windows around the big US releases, Fed decisions and sudden volatility are
+   skipped by themselves (see **News filter**).
 2. The page checks again every 20 seconds. The big word is the verdict: **BUY YES**, **BUY NO** or
    **NO TRADE**. NO TRADE is normal and will be most of what you see.
 3. On BUY, the boxes say exactly what to buy (for example `16 × YES @ 60¢`), what it costs (that is the
@@ -227,11 +227,11 @@ couple of weeks (300+ recorded windows).
 Pillar 4 now skips, on its own:
 
 - windows touching **8:30 a.m. New York time** on weekdays (CPI, jobs report, PPI, jobless claims)
-- **FOMC** afternoons (2:00 statement, 2:30 press conference). The 2025–2026 dates are built in.
+- **FOMC** afternoons (2:00 statement, 2:30 press conference). The 2025–2027 dates are built in.
 - **volatility jumps**, when the last 15 minutes move much more than usual
 
-For 2027 meetings or any other event, add a line to `data/spot/news_days.csv`, for example
-`2027-01-27 14:00 FOMC` (date, New York time, label). Keep ticking **No major macro news** yourself as well.
+For any other event, add a line to `data/spot/news_days.csv`, for example `2028-01-26 14:00 FOMC` (date, New York
+time, label). It can't know about surprise news before the price moves; the volatility check is what catches that.
 
 ## Paper vs backtest
 
@@ -260,18 +260,18 @@ From then on you get one notification per window, only when all 4 pillars pass o
 dashboard is open. To get alerts without keeping the browser open, run this instead of `serve`:
 
 ```bash
-python -m s33k3r.kalshi15 watch --news-clear
+python -m s33k3r.kalshi15 watch
 ```
 
-Only use `--news-clear` on days you've checked the calendar (no CPI, FOMC or jobs report). An alert is a
+An alert is a
 nudge to look, not an order: open the page, check again, and skip it if the window is almost over. Turn
 alerts off with `python -m s33k3r.kalshi15 alerts --off`.
 
 ## The same thing from Terminal (optional)
 
 ```bash
-python -m s33k3r.kalshi15 check --news-clear       # verdict card for the window open now
-python -m s33k3r.kalshi15 take --news-clear        # on BUY, record a paper ticket
+python -m s33k3r.kalshi15 check       # verdict card for the window open now
+python -m s33k3r.kalshi15 take        # on BUY, record a paper ticket
 python -m s33k3r.kalshi15 settle --emotion 2 --lesson "waited for the push"   # after the close
 python -m s33k3r.kalshi15 status                   # equity, today's P&L, lock, open ticket
 ```

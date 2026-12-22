@@ -196,8 +196,8 @@ It never places orders. Mac steps for beginners: [KALSHI-15M-MAC.md](KALSHI-15M-
 
 ```bash
 python -m s33k3r.kalshi15 serve              # dashboard: Kalshi page at /, spot at /spot (add --sim for a demo)
-python -m s33k3r.kalshi15 check --news-clear # verdict card for the window open now (--sim, --json)
-python -m s33k3r.kalshi15 take --news-clear  # re-check; on BUY, record one paper ticket
+python -m s33k3r.kalshi15 check # verdict card for the window open now (--sim, --json)
+python -m s33k3r.kalshi15 take  # re-check; on BUY, record one paper ticket
 python -m s33k3r.kalshi15 settle --emotion 2 --lesson "..."   # after the close: Kalshi's result → journal
 python -m s33k3r.kalshi15 status | cancel
 python -m s33k3r.kalshi15 calibration        # engine chance vs how often it won (live checks + tickets)
@@ -210,7 +210,7 @@ python -m s33k3r.kalshi15 backtest --all      # the longest backtest: back to th
 python -m s33k3r.kalshi15 accuracy            # 2018 → now: price math + pillars by bull/bear/crash
 python -m s33k3r.kalshi15 settings           # engine weight (blend with Kalshi's price) and minimum edge
 python -m s33k3r.kalshi15 alerts --setup     # phone alerts via ntfy, only at a live 4/4, once per window
-python -m s33k3r.kalshi15 watch --news-clear # keep checking without the browser (auto-logs, alerts)
+python -m s33k3r.kalshi15 watch # keep checking without the browser (auto-logs, alerts)
 python -m s33k3r.spot journal [--delete N --reason ...]   # numbered journal + stats; remove a typed-in row
 ```
 
@@ -221,7 +221,7 @@ The side is where price sits against the strike (at or above → YES, below → 
 | 1. HTF trend | the spot engine's 1H/4H rule (structure, 4H not against, right side of the 1H 50 / 4H 200 EMA) points the same way as the side |
 | 2. Strike buffer | price at least 1 × 1-minute ATR from the strike on the side's side; closer is no man's land |
 | 3. Momentum (1–5m) | closed 1m candles: the last 5 minutes moved ≥ ½ × 1m ATR away from the strike, the last minute gave back no more than half of it, 1m RSI(14) within 20–80 |
-| 4. Edge & sanity | engine chance − Kalshi ask − fee ≥ 3¢ per contract; ask ≤ 90¢; 1–14 minutes left; exchanges within 0.10%; data fresh; macro news cleared |
+| 4. Edge & sanity | engine chance − Kalshi ask − fee ≥ 3¢ per contract; ask ≤ 90¢; 1–14 minutes left; exchanges within 0.10%; data fresh; no scheduled news or volatility jump (automatic) |
 
 The engine's chance is v1's settlement model (`model.fair_prob_yes`: driftless random walk with 1m volatility,
 the final-minute average). Sizing: as many contracts as fit in 1% of equity ($10 on $1,000) including Kalshi's

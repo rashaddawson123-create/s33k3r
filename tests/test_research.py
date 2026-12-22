@@ -76,7 +76,7 @@ def test_brti_index_drives_the_price(monkeypatch):
     monkeypatch.setattr(V.K.SP, "htf_trend", lambda h1, h4, p: V.K.SP.Pillar("x", True, "up", data={"direction": "long"}))
     d = _data(UP, _mk())
     d["index"] = [(NOW - 600 + s, 99_000.0) for s in range(600)]     # BRTI well below the strike
-    v = V.evaluate(d, RiskConfig(), news_clear=True, now=NOW)
+    v = V.evaluate(d, RiskConfig(), now=NOW)
     assert v.plan["price_source"] == "BRTI" and v.plan["side"] == "no" and v.price == 99_000.0
 
 

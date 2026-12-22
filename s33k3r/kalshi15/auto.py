@@ -14,7 +14,7 @@ How a paper fill works (harsher than the lab, on purpose):
 Risk: 1% of its own paper balance per ticket, one ticket at a time (yours or its own), one entry per window. It has
 no session lock: Rashad asked for it to keep going after losses (2026-12-22), to collect more data. That applies to
 these paper tickets only. Your own tickets keep both locks, and so does real money (golive.py). Windows touching scheduled
-news and volatility jumps are skipped. Nobody ticks the "news clear" box for it.
+news and volatility jumps are skipped.
 
 Data: the v1 recorder's database, opened read-only, while the recorder runs. Otherwise Kalshi's API directly, which
 needs the read-only key in .env. Nothing here can place an order.
