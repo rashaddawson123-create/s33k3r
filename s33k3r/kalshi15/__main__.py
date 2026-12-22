@@ -329,7 +329,7 @@ def _auto(a) -> int:
     s, r = auto.load(), auto.results()
     print(f"Auto paper trader: {'ON (works while the dashboard is running)' if s['on'] else 'OFF'}")
     if r["trades"]:
-        print(f"{r['trades']} tickets · won {r['win_rate']:.0%} · {r['pnl']:+.2f}$ total · {r['pnl_per_trade']:+.2f}$ each"
+        print(f"{r['trades']} tickets · won {r['win_rate']:.0%} · {r['pnl']:+.2f}$ total (paper balance ${r['balance']:,.2f}) · {r['pnl_per_trade']:+.2f}$ each"
               + (f" (95% range {r['ci_low']:+.2f} to {r['ci_high']:+.2f})" if r["ci_low"] is not None else
                  f" (too few to judge under {auto.MIN_FOR_RANGE})"))
     else:

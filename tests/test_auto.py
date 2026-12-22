@@ -124,24 +124,28 @@ def test_your_own_open_ticket_blocks_it():
     assert step(t, NOW) is None and "your own" in t.message
 
 
-def test_two_losses_lock_it_for_the_day():
-    for n in range(2):
+def test_keeps_going_after_losses_without_locking_you():
+    for n in range(5):
         t = trader(look(ticker=f"L{n}"), look(NOW + 2, ticker=f"L{n}"))
         step(t, NOW)
-        assert step(t, NOW + 2)
+        assert step(t, NOW + 2), t.message
         settle("no")
-    t = trader(look(ticker="L3"))
-    assert step(t, NOW) is None and "SESSION LOCKED" in t.message
-    assert step(trader(look(NOW + 86400, ticker="L4", open_ts=OPEN + 86400, close_ts=CLOSE + 86400)), NOW + 86400) is None
+    r, you = auto.results(), journal.state(datetime.fromtimestamp(CLOSE + 60))
+    assert r["trades"] == 5 and r["pnl"] < -40                              # well past the $20 daily limit
+    assert not you["locked"] and you["equity"] == 1000 and you["trades_today"] == 0 and you["streak"] == 0
+    assert auto.budget() == pytest.approx(r["balance"] / 100) and auto.budget() < 10
 
 
-def test_a_lock_between_signal_and_fill_drops_the_order():
-    t = trader(look(), look(NOW + 2))
-    step(t, NOW)
+def test_your_lock_stays_and_does_not_stop_the_bot():
     day = datetime.fromtimestamp(NOW)
     for _ in range(2):
         journal.log("long", 4, True, -1, 2, "x", now=day)
-    assert step(t, NOW + 2) is None and paper.ticket() is None and t.order is None
+    assert journal.state(day)["locked"]
+    t = trader(look(), look(NOW + 2))
+    step(t, NOW)
+    assert step(t, NOW + 2)["cost"] <= 10
+    settle("yes")
+    assert journal.state(day)["locked"]                                     # a bot win doesn't end your losing streak
 
 
 def test_skips_news_windows():

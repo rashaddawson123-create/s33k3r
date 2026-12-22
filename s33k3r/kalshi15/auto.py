@@ -11,9 +11,10 @@ How a paper fill works (harsher than the lab, on purpose):
    than were on offer. Ask gone → missed, nothing logged as a trade. The edge isn't re-checked at the fill, because a
    real order couldn't be taken back either.
 
-The project's risk rules apply unchanged: 1% of equity per ticket, one ticket at a time (yours or its own), one
-entry per window, and the shared session lock (2 losses in a row, or the daily loss limit). Windows touching
-scheduled news and volatility jumps are skipped. Nobody ticks the "news clear" box for it.
+Risk: 1% of its own paper balance per ticket, one ticket at a time (yours or its own), one entry per window. It has
+no session lock: Rashad asked for it to keep going after losses (2026-12-22), to collect more data. That applies to
+these paper tickets only. Your own tickets keep both locks, and so does real money (golive.py). Windows touching scheduled
+news and volatility jumps are skipped. Nobody ticks the "news clear" box for it.
 
 Data: the v1 recorder's database, opened read-only, while the recorder runs. Otherwise Kalshi's API directly, which
 needs the read-only key in .env. Nothing here can place an order.
@@ -25,7 +26,6 @@ import math
 import sqlite3
 import statistics
 import time
-from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -167,6 +167,11 @@ def fill(order: dict, look: dict, budget: float) -> dict | None:
     return {"contracts": n, "fee": fee, "cost": round(n * order["limit"] + fee, 2), "payout": float(n)}
 
 
+def budget(path: Path | None = None) -> float:
+    """Most one ticket may cost: the account's risk % of the bot's own paper balance."""
+    return max(0.0, results(path)["balance"]) * journal.load_account(path)["risk_pct"] / 100
+
+
 class AutoTrader:
     """One `step()` every couple of seconds. Holds only the pending pretend order; the rest is on disk."""
 
@@ -184,10 +189,6 @@ class AutoTrader:
         order, self.order = self.order, None        # an order lives for exactly one more look
         if not load()["on"]:
             self.message = "Off."
-            return None
-        st = journal.state(datetime.fromtimestamp(now))
-        if st["locked"]:
-            self.message = f"SESSION LOCKED — STEP AWAY ({st['lock_reason']}). It starts again tomorrow."
             return None
         t = paper.ticket()
         if t:
@@ -211,7 +212,7 @@ class AutoTrader:
             if look["ts"] <= order["ts"] and now - order["at"] <= MAX_AGE:
                 self.order = order                  # same quote as before: wait for a newer one
                 return None
-            return self._settle_order(order, look, st, now)
+            return self._settle_order(order, look, now)
         block = news.blocked(look["open_ts"], look["close_ts"], _bars(look["index"]), news.extra_events())
         if block:
             self.message = f"Skipping this window: {block}."
@@ -221,8 +222,8 @@ class AutoTrader:
                         if self.order else f"Watching {look['ticker']}: no {MIN_EDGE * 100:.0f}¢ edge right now.")
         return None
 
-    def _settle_order(self, order: dict, look: dict, st: dict, now: float) -> dict | None:
-        got = fill(order, look, st["risk_cfg"].risk_usd) if now - order["at"] <= MAX_AGE else None
+    def _settle_order(self, order: dict, look: dict, now: float) -> dict | None:
+        got = fill(order, look, budget()) if now - order["at"] <= MAX_AGE else None
         if not got:
             save({"missed": load()["missed"] + 1})
             self.message = "Missed: the price was gone before the order could fill."
@@ -245,7 +246,7 @@ def results(path: Path | None = None) -> dict:
     rs = [r for r in journal.rows(path) if r["source"] == journal.AUTO_SOURCE]
     pnl = [float(r["pnl_usd"]) for r in rs]
     n = len(pnl)
-    out = {"trades": n, "wins": sum(x > 0 for x in pnl), "pnl": round(sum(pnl), 2),
+    out = {"balance": round(journal.load_account(path)["start_equity"] + sum(pnl), 2), "trades": n, "wins": sum(x > 0 for x in pnl), "pnl": round(sum(pnl), 2),
            "win_rate": None, "pnl_per_trade": None, "ci_low": None, "ci_high": None}
     if n:
         mean = sum(pnl) / n
