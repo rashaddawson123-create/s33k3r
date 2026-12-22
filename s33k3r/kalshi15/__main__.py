@@ -14,7 +14,9 @@
     python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
     python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
     python -m s33k3r.kalshi15 watch [--news-clear]                     # check every 20s without the browser
-    python -m s33k3r.kalshi15 serve [--port 8000] [--sim]              # dashboard (Kalshi page by default)
+    python -m s33k3r.kalshi15 serve [--port 8000] [--sim] [--auto]     # dashboard; --auto = v2 paper trades by itself
+    python -m s33k3r.kalshi15 auto [--off]                             # the auto paper trader's results
+    python -m s33k3r.kalshi15 golive                                   # what still keeps real money locked
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, calibration, card, data, market, news, paper, research, settings
+from . import alerts, assets, auto, calibration, card, data, golive, market, news, paper, research, settings
 from .verdict import KVerdict, evaluate
 
 
@@ -321,8 +323,37 @@ def _track(_a) -> int:
     return 0
 
 
+def _auto(a) -> int:
+    if a.off:
+        auto.save({"on": False})
+    s, r = auto.load(), auto.results()
+    print(f"Auto paper trader: {'ON (works while the dashboard is running)' if s['on'] else 'OFF'}")
+    if r["trades"]:
+        print(f"{r['trades']} tickets · won {r['win_rate']:.0%} · {r['pnl']:+.2f}$ total · {r['pnl_per_trade']:+.2f}$ each"
+              + (f" (95% range {r['ci_low']:+.2f} to {r['ci_high']:+.2f})" if r["ci_low"] is not None else
+                 f" (too few to judge under {auto.MIN_FOR_RANGE})"))
+    else:
+        print("No tickets settled yet.")
+    print(f"Missed (price gone before it could fill): {s['missed']}")
+    return 0
+
+
+def _golive(_a) -> int:
+    g = golive.status()
+    print("Real money: " + ("LOCKED" if g["locked"] else "conditions met"))
+    for c in g["checks"]:
+        print(f"  [{'x' if c['ok'] else ' '}] {c['name']}: {c['detail']}")
+    print(f"When it unlocks: {g['limits']}. Order placing isn't built, so nothing can trade real money today.")
+    return 0
+
+
 def _serve(a) -> int:
     from ..spot.web import serve
+    if a.auto:
+        if a.sim:
+            raise RiskRuleError("--auto needs live data: leave out --sim")
+        auto.save({"on": True})
+        print("Auto paper trader ON: it opens and settles paper tickets by itself. No real orders.")
     serve(a.host, a.port, a.sim)
     return 0
 
@@ -379,8 +410,12 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--port", type=int, default=8000)
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--sim", action="store_true")
+    w.add_argument("--auto", action="store_true", help="switch the auto paper trader on (paper only)")
+    at = sub.add_parser("auto", help="the auto paper trader's switch and results")
+    at.add_argument("--off", action="store_true", help="switch it off")
+    sub.add_parser("golive", help="what still keeps real money locked")
     a = ap.parse_args(argv)
-    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "research": _research, "accuracy": _accuracy, "watch": _watch, "serve": _serve}
+    cmds = {"check": _check, "take": _take, "settle": _settle, "cancel": _cancel, "status": _status, "calibration": _calibration, "backtest": _backtest, "alerts": _alerts, "settings": _settings, "track": _track, "research": _research, "accuracy": _accuracy, "watch": _watch, "auto": _auto, "golive": _golive, "serve": _serve}
     try:
         return cmds[a.cmd](a)
     except (RiskRuleError, ValueError) as e:

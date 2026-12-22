@@ -101,6 +101,18 @@
     </section>
   </div>
 
+  <!-- 3b. auto paper trader + go-live lock -->
+  <section class="card" aria-label="Auto paper trader">
+    <div class="title-row"><h2>Auto paper trader <span class="tag off" id="autoTag">OFF</span></h2>
+      <button class="btn" id="autoBtn" type="button" disabled>Turn on</button></div>
+    <p class="tix" id="autoState" style="margin:0 0 14px">Loading…</p>
+    <div class="riskgrid" id="autoStats"></div>
+    <p class="note" style="margin-top:10px">Buys when Kalshi's price is 4¢+ cheaper than the chance worked out from BRTI, after fees. It doesn't use the 4 pillars, so its results stay separate from the live rules. Same 1% risk, one ticket at a time, same session lock. Unproven: this is the test.</p>
+    <div class="title-row" style="margin-top:20px"><h2>Real money <span class="tag no" id="liveTag">LOCKED</span></h2></div>
+    <div class="levels" id="liveChecks"></div>
+    <p class="note" id="liveNote" style="margin-top:10px"></p>
+  </section>
+
   <!-- 4. account -->
   <section class="card" aria-label="Paper account risk">
     <div class="title-row"><h2>Paper account</h2><span class="note" id="trades"></span></div>
@@ -323,11 +335,11 @@ function drawAccount(a) {
 }
 
 function drawTicket(t) {
-  $("settleForm").hidden = !t;
+  $("settleForm").hidden = !t || !!t.strategy;
   if (!t) { $("tix").innerHTML = "No open paper ticket. When the verdict is BUY YES or BUY NO, press <b>Take paper trade</b>."; return; }
   const closes = new Date(t.close_ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   $("tix").innerHTML = `<b>${t.contracts} × ${t.side.toUpperCase()}</b> on <span class="mono">${esc(t.ticker)}</span> at <b>${cents(t.price)}</b>
-    · cost ${usd(t.cost)} · pays ${usd(t.payout)} if ${t.side.toUpperCase()} · strike ${usd(t.strike)} · window closes <b>${closes}</b>${t.sim ? " · <span class='badge sim'>SIM</span>" : ""}`;
+    · cost ${usd(t.cost)} · pays ${usd(t.payout)} if ${t.side.toUpperCase()} · strike ${usd(t.strike)} · window closes <b>${closes}</b>${t.sim ? " · <span class='badge sim'>SIM</span>" : ""}${t.strategy ? " · <span class='tag watch'>BOT</span> settles itself" : ""}`;
   $("settleForm").querySelector("[name=result]").options[0].disabled = !!t.sim;
   if (t.sim && !$("settleForm").querySelector("[name=result]").value) $("settleForm").querySelector("[name=result]").value = "yes";
 }
@@ -440,6 +452,31 @@ async function loadTrack() {
     <p class="note">Settings: engine weight ${t.settings.engine_weight} (1 = engine only, lower leans on Kalshi's price) · minimum edge ${Math.round(t.settings.min_edge * 100)}¢ after fees.</p>`;
   } catch (e) { $("track").innerHTML = '<div class="empty">Unavailable.</div>'; }
 }
+let autoSeen = null;
+function drawAuto(d) {
+  const r = d.results, g = d.golive, cell = (k, v, n = "") => `<div><div class="eyebrow">${k}</div><b>${v}</b><div class="note">${n}</div></div>`;
+  $("autoTag").textContent = d.on ? "ON" : "OFF"; $("autoTag").className = "tag " + (d.on ? "yes" : "off");
+  $("autoBtn").disabled = !d.available; $("autoBtn").textContent = d.on ? "Turn off" : "Turn on"; $("autoBtn").dataset.on = d.on ? "1" : "";
+  $("autoState").textContent = !d.available ? "Needs live data: restart the dashboard without --sim."
+    : d.on ? d.message + (d.source ? ` (data: ${d.source})` : "") : "Off. Turn it on and it opens and settles paper tickets by itself while this dashboard is running.";
+  $("autoStats").innerHTML = cell("Tickets", r.trades, `${r.wins} won · ${d.missed} missed (price gone)`)
+    + cell("Win rate", pct(r.win_rate)) + cell("Profit after fees", r.trades ? money(r.pnl) : "—")
+    + cell("Per ticket", money(r.pnl_per_trade), r.ci_low == null ? "too few to judge yet" : `95% range ${money(r.ci_low)} … ${money(r.ci_high)}`);
+  $("liveTag").textContent = g.locked ? "LOCKED" : "CONDITIONS MET"; $("liveTag").className = "tag " + (g.locked ? "no" : "yes");
+  $("liveChecks").innerHTML = g.checks.map(c => `<div class="kv"><span>${c.ok ? "✓" : "○"} ${esc(c.name)}</span><span class="mono">${esc(c.detail)}</span></div>`).join("");
+  $("liveNote").textContent = `When all three are met: ${g.limits}. Order placing isn't built, so nothing here can spend real money.`;
+  const key = `${r.trades}|${d.ticket ? d.ticket.ticker + d.ticket.opened_ts : ""}`;
+  if (autoSeen !== null && key !== autoSeen) { Journal.load(); loadTrack(); drawTicket(d.ticket); }
+  autoSeen = key;
+}
+async function loadAuto() {
+  try { drawAuto(await (await fetch("/api/kalshi/auto")).json()); }
+  catch (e) { $("autoState").textContent = "The dashboard server isn't answering. Is it still running in Terminal?"; }
+}
+$("autoBtn").addEventListener("click", async () => {
+  try { drawAuto(await post("/api/kalshi/auto", {on: !$("autoBtn").dataset.on})); }
+  catch (e) { $("autoState").textContent = e.message; }
+});
 async function loadCalib() {
   try { Calib.draw($("calib"), await (await fetch("/api/kalshi/calibration")).json()); }
   catch (e) { $("calib").innerHTML = '<div class="empty">Calibration unavailable.</div>'; }
@@ -460,8 +497,8 @@ async function run() {
       const a = d.auto_settled;
       Journal.apply(d); loadTrack();
       $("autoMsg").hidden = false;
-      $("autoMsg").innerHTML = `Auto-logged: <b>${esc(a.ticker)}</b> settled ${a.result.toUpperCase()}, you <b>${a.won ? "WON" : "LOST"}</b> ${a.pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.pnl))} (${a.r > 0 ? "+" : ""}${a.r.toFixed(2)}R). Press <b>Add notes</b> in the journal for your emotion and lesson.`;
-      if (!a.won) showGround(1, true, d.account);
+      $("autoMsg").innerHTML = `Auto-logged: <b>${esc(a.ticker)}</b> settled ${a.result.toUpperCase()}, ${a.bot ? "the auto trader" : "you"} <b>${a.won ? "WON" : "LOST"}</b> ${a.pnl >= 0 ? "+" : "−"}${usd(Math.abs(a.pnl))} (${a.r > 0 ? "+" : ""}${a.r.toFixed(2)}R).${a.bot ? "" : " Press <b>Add notes</b> in the journal for your emotion and lesson."}`;
+      if (!a.won && !a.bot) showGround(1, true, d.account);
     }
     $("dot").className = "dot ok";
     $("when").textContent = `${d.sim ? "Sim" : "Live · " + d.source} · checked ${new Date(d.checked_at * 1000).toLocaleTimeString()}`;
@@ -521,7 +558,7 @@ $("settleForm").addEventListener("submit", async ev => {
   const c = await (await fetch("/api/config")).json();
   setSource(c.sim);
   await Journal.load();
-  loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts(); loadTrack();
+  loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts(); loadTrack(); loadAuto(); setInterval(loadAuto, 5000);
   run();
 })();
 </script>

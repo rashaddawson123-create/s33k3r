@@ -32,6 +32,18 @@ def ticket(path: Path | None = None) -> dict | None:
     return json.loads(p.read_text()) if p.exists() else None
 
 
+def open_ticket(t: dict, path: Path | None = None) -> dict:
+    """Write the one open ticket. Refused if there already is one, even if two programs try at once."""
+    p = _path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with p.open("x") as f:
+            f.write(json.dumps(t, indent=2))
+    except FileExistsError:
+        raise RiskRuleError("a paper ticket is already open: settle it first (one setup at a time)") from None
+    return t
+
+
 def take(v: KVerdict, sim: bool = False, now: float | None = None, path: Path | None = None) -> dict:
     if ticket(path):
         raise RiskRuleError("a paper ticket is already open: settle it first (one setup at a time)")
@@ -45,16 +57,15 @@ def take(v: KVerdict, sim: bool = False, now: float | None = None, path: Path | 
          "cost": p["cost"], "payout": p["payout"], "prob_win": p["prob_win"], "edge": p["edge"],
          "strike": p["strike"], "score": v.score, "close_ts": p["close_ts"], "opened_ts": now or time.time(),
          "sim": sim}
-    d = path or journal.folder()
-    d.mkdir(parents=True, exist_ok=True)
-    _path(path).write_text(json.dumps(t, indent=2))
-    return t
+    return open_ticket(t, path)
 
 
 def cancel(now: float | None = None, path: Path | None = None) -> dict:
     t = ticket(path)
     if not t:
         raise RiskRuleError("no open paper ticket")
+    if t.get("strategy"):
+        raise RiskRuleError("the auto trader opened this ticket: it stays until Kalshi's result, or its record means nothing")
     if (now or time.time()) >= t["close_ts"]:
         raise RiskRuleError("the window has closed: settle the ticket instead (a result can't be cancelled)")
     _path(path).unlink()
@@ -68,6 +79,9 @@ def settle(result: str, rule_followed: bool, emotion: int | None, lesson: str, n
     t = ticket(path)
     if not t:
         raise RiskRuleError("no open paper ticket")
+    bot = bool(t.get("strategy"))
+    if bot and not auto:
+        raise RiskRuleError("the auto trader opened this ticket: it settles itself from Kalshi's posted result")
     now = now or time.time()
     if now < t["close_ts"]:
         raise RiskRuleError(f"the window is still open ({(t['close_ts'] - now) / 60:.1f} min left)")
@@ -78,9 +92,11 @@ def settle(result: str, rule_followed: bool, emotion: int | None, lesson: str, n
         raise ValueError("write a one-sentence lesson")
     won = result == t["side"]
     pnl, r = settle_pnl(won, t["contracts"], t["cost"])
-    row = journal.log(t["side"], t["score"], rule_followed, r, None if auto else emotion, "" if auto else lesson,
+    if bot:
+        lesson = f"Auto BRTI rule: fair {t['prob_win']:.0%} vs {t['price'] * 100:.0f}¢ paid. Pillars not used."
+    row = journal.log(t["side"], t["score"], rule_followed, r, None if auto else emotion, "" if auto and not bot else lesson,
                       now=datetime.fromtimestamp(now), path=path, pnl_usd=pnl,
-                      source="kalshi-auto" if auto else "kalshi", ticker=t["ticker"], prob_win=t.get("prob_win"),
+                      source=journal.AUTO_SOURCE if bot else "kalshi-auto" if auto else "kalshi", ticker=t["ticker"], prob_win=t.get("prob_win"),
                       result=result)
     _path(path).unlink()
     return {"row": row, "won": won, "pnl": pnl, "r": r, "ticket": t}

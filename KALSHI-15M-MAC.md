@@ -65,6 +65,43 @@ If there's no internet, or you just want to see how it works, start it on fake d
    settle by hand under **Paper ticket**; simulated tickets always need that.)
 5. Two losses in a row, or $20 down on the day, locks the session until tomorrow: **SESSION LOCKED, STEP AWAY**.
 
+## Auto paper trading: v2 trades by itself
+
+Keep the recorder running in its own Terminal window. In a second window:
+
+```bash
+cd ~/s33k3r && source .venv/bin/activate
+python -m s33k3r.kalshi15 serve --port 8001 --auto
+```
+
+Open http://127.0.0.1:8001. The **Auto paper trader** panel shows what it's doing, and has an on/off button. It works
+while that Terminal window is open and the Mac is awake; you don't need the browser open.
+
+- **The rule:** it prices the window from BRTI, the index Kalshi settles on, and buys when Kalshi's price is 4¢ or
+  more cheaper than that chance, after the fee. The rule is fixed. It doesn't use the 4 pillars, and it's unproven:
+  this is the test.
+- **Fills:** the price has to still be there about 2 seconds later, and it pays 1¢ more than quoted. If the price
+  is gone it counts as **missed**.
+- **Risk rules:** 1% per ticket, one ticket at a time (yours or its own), one entry per window. Two losses in a row or
+  the daily limit locks it until tomorrow. It shares that lock with you, so its losses lock your session too.
+- **News:** it skips the scheduled news times and volatility jumps by itself. For any other event, add a line to
+  `data/spot/news_days.csv` (see **News filter**).
+- **Journal:** its rows are marked **BOT** and count toward the 100, but its results are kept apart from your own
+  tickets and the backtest comparison. Its tickets can't be cancelled, settled by hand or deleted.
+
+It reads the recorder's file without changing it. `python -m s33k3r.kalshi15 auto` prints its results, and
+`auto --off` switches it off.
+
+## Real money: locked
+
+`python -m s33k3r.kalshi15 golive` (or the dashboard) shows what's still missing. All three are needed:
+
+1. The BRTI rule holds up on 300+ recorded windows in `research`, with its whole 95% range above zero.
+2. 100 profitable paper trades with the rules followed.
+3. The auto trader's paper tickets are in profit overall, because 100 winners can still lose money.
+
+After that the limit is 0.5% of equity and at most $5 a ticket, with the same session lock. Order placing isn't built.
+
 ## The journal
 
 - **Progress & stats** shows your win rate, average R, how well you follow the rules, and how many profitable

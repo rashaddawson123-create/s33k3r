@@ -88,7 +88,7 @@ def _journal(a) -> int:
     if not rs:
         print("The journal is empty.")
     for i, r in enumerate(rs, 1):
-        tag = {"kalshi-auto": " [auto]", "kalshi": " [ticket]"}.get(r["source"], "")
+        tag = {"kalshi-auto": " [auto]", "brti-auto": " [bot]", "kalshi": " [ticket]"}.get(r["source"], "")
         notes = r["lesson"] if str(r["emotion"]).strip() else "(notes to add)"
         print(f"{i:>3}. {r['date_time']} {r['direction']:<5} {r['score']}/4 rule {r['rule_followed']} "
               f"{float(r['r_multiple']):+.2f}R {float(r['pnl_usd']):+.2f}$ emo {r['emotion'] or '-'}{tag} · {notes}")
