@@ -9,6 +9,8 @@ source: "manual"      typed in by hand (spot results, or anything logged from th
         "kalshi"      a paper ticket settled by hand
         "kalshi-auto" a paper ticket the app settled itself from Kalshi's posted result; emotion and lesson
                       stay blank until you add them ("notes to add")
+        "brti-auto"   a ticket the auto paper trader opened and settled itself (kalshi15/auto.py): no emotion,
+                      no pillar score
 
 Rows are never edited except to add those notes. A typed-in row can be deleted (with a reason, kept in
 journal_deleted.csv); a row logged from a Kalshi ticket can't, and nothing can be deleted to get out of
@@ -32,6 +34,7 @@ FIELDS = ["date_time", "direction", "score", "rule_followed", "r_multiple", "pnl
           "source", "ticker", "prob_win", "result"]
 BASE_FIELDS = FIELDS[:8]           # the columns every journal has had (older files stop here)
 TICKET_SOURCES = ("kalshi", "kalshi-auto")
+AUTO_SOURCE = "brti-auto"          # kept out of TICKET_SOURCES: a different strategy, never compared with the backtest
 GOAL_PROFITABLE = 100              # profitable paper trades (rules followed) before real money is even discussed
 DEFAULT_ACCOUNT = {"start_equity": 1000.0, "risk_pct": 1.0, "daily_loss_pct": 2.0, "max_consec_losses": 2}
 
@@ -110,7 +113,7 @@ def log(direction: str, score: int, rule_followed: bool, r_multiple: float, emot
         raise ValueError("direction must be long, short, yes or no")
     if not 0 <= score <= 4:
         raise ValueError("confluence score is 0–4")
-    pending = source == "kalshi-auto"
+    pending = source in ("kalshi-auto", AUTO_SOURCE)
     if not (pending and emotion is None) and not (emotion is not None and 1 <= emotion <= 5):
         raise ValueError("emotional state is 1–5")
     now = now or datetime.now()
@@ -153,7 +156,7 @@ def delete(index: int, date_time: str, reason: str, now: datetime | None = None,
     if not str(reason).strip():
         raise ValueError("say why the row is being deleted (e.g. 'test entry')")
     rs, r = _find(index, date_time, path)
-    if r["source"] in TICKET_SOURCES:
+    if r["source"] in (*TICKET_SOURCES, AUTO_SOURCE):
         raise RiskRuleError("this row was logged from a Kalshi paper ticket's real result: it stays in the journal")
     now = now or datetime.now()
     st = state(now, path)
@@ -214,7 +217,7 @@ def stats(rs: list[dict] | None = None, path: Path | None = None) -> dict:
     out = block(rs)
     good = sum(1 for x in rs if float(x["r_multiple"]) > 0 and x["rule_followed"] == "Y")
     out.update(profitable_rule_followed=good, goal=GOAL_PROFITABLE, goal_pct=min(good / GOAL_PROFITABLE, 1.0),
-               notes_to_add=sum(1 for x in rs if not str(x["emotion"]).strip()),
+               notes_to_add=sum(1 for x in rs if not str(x["emotion"]).strip() and x["source"] != AUTO_SOURCE),
                kalshi=block([x for x in rs if x["direction"] in ("yes", "no")]),
                spot=block([x for x in rs if x["direction"] in ("long", "short")]))
     return out

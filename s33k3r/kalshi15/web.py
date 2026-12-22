@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, calibration, data, market, news, paper, research, settings
+from . import alerts, assets, auto, calibration, data, golive, market, news, paper, research, settings
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
@@ -41,7 +41,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         """Log a finished live ticket as soon as Kalshi posts its result (before the lock is read)."""
         out = await paper.settle_due(market.fetch_result)
         return {"won": out["won"], "pnl": out["pnl"], "r": out["r"], "result": out["row"]["result"],
-                "ticker": out["ticket"]["ticker"]} if out else None
+                "ticker": out["ticket"]["ticker"], "bot": bool(out["ticket"].get("strategy"))} if out else None
 
     async def background():
         while True:
@@ -52,8 +52,21 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
             except Exception:  # noqa: BLE001  never let the loop die; the next pass tries again
                 pass
 
+    trader = auto.AutoTrader()
+
+    async def auto_loop():
+        while True:
+            try:
+                await trader.step()
+            except Exception as e:  # noqa: BLE001  never let the loop die; the next pass tries again
+                trader.order, trader.message = None, f"Error, retrying: {e}"
+            await asyncio.sleep(auto.LOOP_SECS)
+
     def start_background():
-        app.state.k15_task = asyncio.get_running_loop().create_task(background())
+        loop = asyncio.get_running_loop()
+        app.state.k15_task = loop.create_task(background())
+        if not sim_default:                                  # the auto trader only ever works on live data
+            app.state.k15_auto_task = loop.create_task(auto_loop())
 
     app.router.on_startup.append(start_background)
 
@@ -96,6 +109,25 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         except RiskRuleError as e:
             raise HTTPException(409, str(e))
         return {"ticket": t, "verdict": verdict_json(v), "account": account_json()}
+
+    def auto_json() -> dict:
+        s = auto.load()
+        return {"on": s["on"], "missed": s["missed"], "available": not sim_default, "message": trader.message,
+                "source": trader.source, "last_ok": trader.last_ok, "ticket": paper.ticket(),
+                "results": auto.results(), "golive": golive.status()}
+
+    @app.get("/api/kalshi/auto")
+    def kalshi_auto():
+        return auto_json()
+
+    @app.post("/api/kalshi/auto")
+    async def kalshi_auto_switch(body: dict = Body(...)):
+        on = body.get("on") is True
+        if on and sim_default:
+            raise HTTPException(409, "the auto trader needs live data: start the dashboard without --sim")
+        auto.save({"on": on})
+        await trader.step()
+        return auto_json()
 
     @app.get("/api/kalshi/track")
     def kalshi_track():

@@ -46,6 +46,7 @@ from .settings import blend
 TAKER, MAKER = 0.07, 0.0175          # Kalshi fee rates (maker rate where the series charges one)
 SLIP = 0.01
 STALE = 5.0                          # BRTI values are used only once they're this many seconds old
+BRTI_RULE_EDGE = 0.04                # the one BRTI rule the auto paper trader uses, fixed before its results came in
 MIN_TEST = 30                        # tickets on the unseen third before anything can "hold up"
 
 
@@ -268,6 +269,32 @@ def breakdown(trades: list[dict]) -> dict:
 
 
 # ----------------------------------------------------------------------- second-by-second lab
+def _brti_label(th: float, when: str) -> str:
+    return f"BRTI fair − ask ≥ {th * 100:.0f}¢, {when}"
+
+
+BRTI_RULE = _brti_label(BRTI_RULE_EDGE, "any time")
+
+
+def brti_fair(its: list[float], vals: list[float], i: int, strike: float, left: float, close_ts: float) -> float:
+    """Chance of YES from the first `i` BRTI values. Shared by the lab and the auto paper trader, so what gets
+    traded is what was tested."""
+    sig = max(sigma_from_closes(vals[max(0, i - 600):i][::10], 10) or 0, config.SIGMA_FLOOR)
+    avg = None
+    if left < 60:
+        seen = vals[bisect.bisect_left(its, close_ts - 60):i]
+        avg = sum(seen) / len(seen) if seen else None
+    return fair_prob_yes(vals[i - 1], strike, sig, left, avg)
+
+
+def brti_pick(p: float, ya: float | None, na: float | None, th: float) -> tuple[str, float, float] | None:
+    """(side, ask, chance of winning) if a side is at least `th` cheaper than its fair chance after the fee."""
+    for side, ask, pw in (("yes", ya, p), ("no", na, 1 - p)):
+        if ask and 0 < ask <= 0.98 and pw - ask - TAKER * ask * (1 - ask) >= th:
+            return side, ask, pw
+    return None
+
+
 def tick_lab(db: sqlite3.Connection, stale: float = STALE, slip: float = SLIP) -> dict:
     """BRTI-based fair value vs the recorded Kalshi ask, from the v1 recorder's tables (if any)."""
     try:
@@ -288,31 +315,24 @@ def tick_lab(db: sqlite3.Connection, stale: float = STALE, slip: float = SLIP) -
         i = bisect.bisect_right(its, ts - stale)
         if i < 120 or ts - stale - its[i - 1] > 5 or not strike:
             continue
-        hist = vals[max(0, i - 600):i]
-        sig = max(sigma_from_closes(hist[::10], 10) or 0, config.SIGMA_FLOOR)
-        avg = None
-        if left < 60:
-            j = bisect.bisect_left(its, close_ts - 60)
-            seen = vals[j:i]
-            avg = sum(seen) / len(seen) if seen else None
-        p = fair_prob_yes(vals[i - 1], strike, sig, left, avg)
+        p = brti_fair(its, vals, i, strike, left, close_ts)
         cands.append((tk, left, p, ya, 1 - yb, res))
     rows = []
-    for th in (0.02, 0.04, 0.06):
+    for th in (0.02, BRTI_RULE_EDGE, 0.06):
         for max_left, label in ((900, "any time"), (180, "last 3 min")):
             seen, ev = set(), []
             for tk, left, p, ya, na, res in cands:
                 if tk in seen or left > max_left:
                     continue
-                for side, ask, pw in (("yes", ya, p), ("no", na, 1 - p)):
-                    if 0 < ask <= 0.98 and pw - ask - TAKER * ask * (1 - ask) >= th:
-                        fill = min(ask + slip, 0.99)
-                        ev.append(int(res == side) - fill - TAKER * fill * (1 - fill))
-                        seen.add(tk)
-                        break
+                got = brti_pick(p, ya, na, th)
+                if got:
+                    side, ask, _ = got
+                    fill = min(ask + slip, 0.99)
+                    ev.append(int(res == side) - fill - TAKER * fill * (1 - fill))
+                    seen.add(tk)
             if ev:
                 se = statistics.stdev(ev) / math.sqrt(len(ev)) if len(ev) > 1 else None
-                rows.append({"rule": f"BRTI fair − ask ≥ {th * 100:.0f}¢, {label}", "windows": len(ev),
+                rows.append({"rule": _brti_label(th, label), "windows": len(ev),
                              "ev_cents": statistics.mean(ev) * 100, "se_cents": None if se is None else se * 100})
     n = len({c[0] for c in cands})
     return {"windows": n, "rows": rows, "stale_secs": stale,

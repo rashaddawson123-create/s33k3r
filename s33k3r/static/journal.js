@@ -17,6 +17,7 @@
 
   function srcTag(r) {
     if (r.source === "kalshi-auto") return '<span class="tag off" title="Logged by the app from Kalshi\'s posted result">AUTO</span>';
+    if (r.source === "brti-auto") return '<span class="tag watch" title="Opened and settled by the auto paper trader">BOT</span>';
     if (r.source === "kalshi") return '<span class="tag off" title="Kalshi paper ticket, settled by hand">TICKET</span>';
     return "";
   }
@@ -24,11 +25,11 @@
   function rowHtml(r) {
     const R = parseFloat(r.r_multiple), pnl = parseFloat(r.pnl_usd);
     const dir = ["yes", "no"].includes(r.direction) ? r.direction.toUpperCase() : r.direction;
-    const pending = !String(r.emotion).trim();
+    const bot = r.source === "brti-auto", pending = !bot && !String(r.emotion).trim();
     const canDelete = r.source === "manual";
-    const emo = pending ? `<button class="mini" data-act="notes" data-i="${r.index}">Add notes</button>` : esc(r.emotion);
+    const emo = pending ? `<button class="mini" data-act="notes" data-i="${r.index}">Add notes</button>` : esc(r.emotion) || "—";
     const act = canDelete ? `<button class="mini ghost" data-act="del" data-i="${r.index}" title="Remove a test or typo">Delete</button>` : "";
-    return `<tr data-i="${r.index}"><td class="mono">${esc(r.date_time)} ${srcTag(r)}</td><td>${esc(dir)}</td><td class="num">${esc(r.score)}/4</td>
+    return `<tr data-i="${r.index}"><td class="mono">${esc(r.date_time)} ${srcTag(r)}</td><td>${esc(dir)}</td><td class="num">${bot ? "—" : esc(r.score) + "/4"}</td>
       <td>${r.rule_followed === "Y" ? '<span class="tag yes">Y</span>' : '<span class="tag no">N</span>'}</td>
       <td class="num ${R < 0 ? "down" : "up"}">${R > 0 ? "+" : ""}${R.toFixed(2)}R</td>
       <td class="num ${pnl < 0 ? "down" : "up"}">${pnl < 0 ? "−" : "+"}${usd(Math.abs(pnl))}</td>

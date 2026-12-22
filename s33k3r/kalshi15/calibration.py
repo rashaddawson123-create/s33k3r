@@ -132,7 +132,7 @@ def summary(path: Path | None = None) -> dict:
             mkt.append((float(r["market_yes"]), o))
     tix = []
     for r in journal.rows(path):
-        if r["direction"] in ("yes", "no") and r["prob_win"] and r["result"] in ("yes", "no"):
+        if r["source"] != journal.AUTO_SOURCE and r["direction"] in ("yes", "no") and r["prob_win"] and r["result"] in ("yes", "no"):
             pw = float(r["prob_win"])
             tix.append((pw if r["direction"] == "yes" else 1 - pw, int(r["result"] == "yes")))
     return {"watched": {"engine": score(eng), "market": score(mkt), "windows": len(windows),
