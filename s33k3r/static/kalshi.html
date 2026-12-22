@@ -107,7 +107,7 @@
       <button class="btn" id="autoBtn" type="button" disabled>Turn on</button></div>
     <p class="tix" id="autoState" style="margin:0 0 14px">Loading…</p>
     <div class="riskgrid" id="autoStats"></div>
-    <p class="note" style="margin-top:10px">Buys when Kalshi's price is 4¢+ cheaper than the chance worked out from BRTI, after fees. It doesn't use the 4 pillars, so its results stay separate from the live rules. Same 1% risk, one ticket at a time, same session lock. Unproven: this is the test.</p>
+    <p class="note" style="margin-top:10px">Buys when Kalshi's price is 4¢+ cheaper than the chance worked out from BRTI, after fees. It doesn't use the 4 pillars, so its results stay separate from the live rules. It has its own paper balance: 1% per ticket, one ticket at a time, and it keeps going after losses to collect data. Its losses don't lock your session. Unproven: this is the test.</p>
     <div class="title-row" style="margin-top:20px"><h2>Real money <span class="tag no" id="liveTag">LOCKED</span></h2></div>
     <div class="levels" id="liveChecks"></div>
     <p class="note" id="liveNote" style="margin-top:10px"></p>
@@ -115,7 +115,7 @@
 
   <!-- 4. account -->
   <section class="card" aria-label="Paper account risk">
-    <div class="title-row"><h2>Paper account</h2><span class="note" id="trades"></span></div>
+    <div class="title-row"><h2>Your paper account</h2><span class="note" id="trades"></span></div>
     <div class="riskgrid">
       <div><div class="eyebrow">Equity</div><b id="equity">—</b><div class="note" id="dayPnl"></div></div>
       <div><div class="eyebrow">Max cost per ticket (1R)</div><b id="oneR">—</b><div class="note">the stake is the whole risk</div></div>
@@ -187,7 +187,7 @@
         <li>Have I hit my daily loss limit or taken more than 2 trades today?</li>
       </ol>
     </div>
-    <div class="title-row" style="margin-top:20px"><h2>Paper journal</h2><span class="note">Kalshi and spot share one journal and one lock. R = P&amp;L ÷ stake.</span></div>
+    <div class="title-row" style="margin-top:20px"><h2>Paper journal</h2><span class="note">Kalshi and spot share one journal and one lock. BOT rows never count toward your lock. R = P&amp;L ÷ stake.</span></div>
     <div class="tbl">
       <table>
         <thead><tr><th>Date / time</th><th>Side</th><th class="num">Score</th><th>Rule</th><th class="num">R</th><th class="num">P&amp;L</th><th class="num">Emotion</th><th>Lesson</th><th></th></tr></thead>
@@ -460,7 +460,7 @@ function drawAuto(d) {
   $("autoState").textContent = !d.available ? "Needs live data: restart the dashboard without --sim."
     : d.on ? d.message + (d.source ? ` (data: ${d.source})` : "") : "Off. Turn it on and it opens and settles paper tickets by itself while this dashboard is running.";
   $("autoStats").innerHTML = cell("Tickets", r.trades, `${r.wins} won · ${d.missed} missed (price gone)`)
-    + cell("Win rate", pct(r.win_rate)) + cell("Profit after fees", r.trades ? money(r.pnl) : "—")
+    + cell("Win rate", pct(r.win_rate)) + cell("Profit after fees", r.trades ? money(r.pnl) : "—", `its paper balance: ${usd(r.balance)}`)
     + cell("Per ticket", money(r.pnl_per_trade), r.ci_low == null ? "too few to judge yet" : `95% range ${money(r.ci_low)} … ${money(r.ci_high)}`);
   $("liveTag").textContent = g.locked ? "LOCKED" : "CONDITIONS MET"; $("liveTag").className = "tag " + (g.locked ? "no" : "yes");
   $("liveChecks").innerHTML = g.checks.map(c => `<div class="kv"><span>${c.ok ? "✓" : "○"} ${esc(c.name)}</span><span class="mono">${esc(c.detail)}</span></div>`).join("");

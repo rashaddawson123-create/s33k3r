@@ -17,7 +17,8 @@ journal_deleted.csv); a row logged from a Kalshi ticket can't, and nothing can b
 today's lock.
 
 The day is the computer's local calendar day. Today's P&L and today's losing streak decide the lock,
-so a new day starts unlocked. Equity = starting balance + every P&L logged so far.
+so a new day starts unlocked. Equity = starting balance + every P&L logged so far. The auto paper trader's rows
+("brti-auto") are left out of all of that: it has its own paper balance, so its losses never lock your session.
 """
 from __future__ import annotations
 
@@ -80,7 +81,7 @@ def _write_all(rs: list[dict], path: Path | None = None) -> None:
 def state(now: datetime | None = None, path: Path | None = None) -> dict:
     """Equity, today's P&L and losing streak, trade count and whether the session is locked."""
     now = now or datetime.now()
-    acct, rs = load_account(path), rows(path)
+    acct, rs = load_account(path), [r for r in rows(path) if r["source"] != AUTO_SOURCE]
     equity = acct["start_equity"] + sum(float(r["pnl_usd"]) for r in rs)
     today = [r for r in rs if r["date_time"][:10] == now.strftime("%Y-%m-%d")]
     streak = 0

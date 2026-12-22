@@ -82,8 +82,9 @@ while that Terminal window is open and the Mac is awake; you don't need the brow
   this is the test.
 - **Fills:** the price has to still be there about 2 seconds later, and it pays 1¢ more than quoted. If the price
   is gone it counts as **missed**.
-- **Risk rules:** 1% per ticket, one ticket at a time (yours or its own), one entry per window. Two losses in a row or
-  the daily limit locks it until tomorrow. It shares that lock with you, so its losses lock your session too.
+- **Risk rules:** 1% per ticket, one ticket at a time (yours or its own), one entry per window. It has
+  its own paper balance and keeps going after losses, so it collects more data. Your own tickets still lock after two
+  losses in a row or the daily limit, and its losses don't count toward your lock.
 - **News:** it skips the scheduled news times and volatility jumps by itself. For any other event, add a line to
   `data/spot/news_days.csv` (see **News filter**).
 - **Journal:** its rows are marked **BOT** and count toward the 100, but its results are kept apart from your own

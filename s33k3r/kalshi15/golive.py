@@ -12,6 +12,8 @@ Unlocks only when all three are true:
                    the losers cost more, so the count alone isn't enough
 
 Then the limits: 0.5% of equity and never more than $5 a ticket, one ticket at a time, and the same session lock.
+The auto trader's paper tickets run without that lock and are left out of it, so real orders must never be logged under
+the "brti-auto" source: their losses have to count.
 """
 from __future__ import annotations
 
@@ -52,7 +54,7 @@ def status(path: Path | None = None, report: dict | None = None) -> dict:
     return {"locked": not all(c["ok"] for c in checks), "checks": checks,
             "max_ticket": round(max(0.0, min(equity * LIVE_RISK_PCT / 100, LIVE_MAX_TICKET)), 2),
             "limits": f"{LIVE_RISK_PCT:g}% of equity and at most ${LIVE_MAX_TICKET:.0f} a ticket, one at a time, "
-                      "same session lock", "orders_built": False}
+                      "locked for the day after 2 losses in a row or the daily limit", "orders_built": False}
 
 
 def authorize(cost: float, now: float | None = None, path: Path | None = None, report: dict | None = None) -> None:
