@@ -458,7 +458,7 @@ function drawAuto(d) {
   $("autoBtn").disabled = !d.available; $("autoBtn").textContent = d.on ? "Turn off" : "Turn on"; $("autoBtn").dataset.on = d.on ? "1" : "";
   $("autoState").textContent = !d.available ? "Needs live data: restart the dashboard without --sim."
     : d.on ? d.message + (d.source ? ` (data: ${d.source})` : "") : "Off. Turn it on and it opens and settles paper tickets by itself while this dashboard is running.";
-  $("autoStats").innerHTML = cell("Tickets", r.trades, `${r.wins} won · ${d.missed} missed (price gone)`)
+  $("autoStats").innerHTML = cell("Tickets", r.trades, `${r.wins} won · ${d.missed} missed (price gone)${r.late ? ` · ${r.late} older ones at late prices not counted` : ""}`)
     + cell("Win rate", pct(r.win_rate)) + cell("Profit after fees", r.trades ? money(r.pnl) : "—", `its paper balance: ${usd(r.balance)}`)
     + cell("Per ticket", money(r.pnl_per_trade), r.ci_low == null ? "too few to judge yet" : `95% range ${money(r.ci_low)} … ${money(r.ci_high)}`);
   $("liveTag").textContent = g.locked ? "LOCKED" : "CONDITIONS MET"; $("liveTag").className = "tag " + (g.locked ? "no" : "yes");

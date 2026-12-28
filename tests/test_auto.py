@@ -59,7 +59,7 @@ def test_opens_on_the_second_look_and_settles_itself():
     assert tk["price"] == 0.61 and tk["cost"] <= 10 and tk["strategy"] == "brti"       # ask + 1¢, 1% of $1,000
     out = settle("yes")
     r = journal.rows()[0]
-    assert out["won"] and r["source"] == "brti-auto" and r["emotion"] == "" and "Pillars not used" in r["lesson"]
+    assert out["won"] and r["source"] == "brti-book" and r["emotion"] == "" and "Pillars not used" in r["lesson"]
     assert paper.ticket() is None and journal.stats()["notes_to_add"] == 0
 
 
@@ -171,18 +171,21 @@ def test_its_tickets_cannot_be_cancelled_or_hand_settled():
 def test_results_stay_separate_from_the_live_rules():
     day = datetime.fromtimestamp(NOW)
     journal.log("yes", 4, True, 0.5, None, "", now=day, pnl_usd=5, source="kalshi-auto", ticker="A", prob_win=.7, result="yes")
-    journal.log("yes", 0, True, -1, None, "", now=day, pnl_usd=-9, source="brti-auto", ticker="B", prob_win=.7, result="no")
+    journal.log("yes", 0, True, -1, None, "", now=day, pnl_usd=-9, source="brti-book", ticker="B", prob_win=.7, result="no")
     assert auto.results()["trades"] == 1 and auto.results()["pnl"] == -9
     assert track.compare(report={})["paper"]["trades"] == 1 and calibration.summary()["tickets"]["n"] == 1
 
 
 # ------------------------------------------------------------------------------------ recorder feed
-def record(path, now, strike_source="kalshi"):
+BOOK = '{"quotes": "book"}'
+
+
+def record(path, now, strike_source="kalshi", ind=BOOK):
     s = Store(path)
     s.upsert_window({"ticker": "T1", "open_ts": OPEN, "close_ts": CLOSE, "strike": 99_900.0, "strike_source": strike_source})
     s.add_index([(now - 1800 + i, 100_000.0) for i in range(1800)])
-    s.db.execute("INSERT INTO ticks (ts, ticker, yes_ask, no_ask, yes_ask_size, no_ask_size) VALUES (?,?,?,?,?,?)",
-                 [now - 1, "T1", 0.6, 0.42, 50, 50])
+    s.db.execute("INSERT INTO ticks (ts, ticker, yes_ask, no_ask, yes_ask_size, no_ask_size, ind) VALUES (?,?,?,?,?,?,?)",
+                 [now - 1, "T1", 0.6, 0.42, 50, 50, ind])
     s.db.commit()
     return s
 
@@ -205,12 +208,12 @@ def test_reads_the_running_recorder_without_touching_it(tmp_path):
 
 # ------------------------------------------------------------------------------------- go-live lock
 def report(windows=400, ev=10.0, se=2.0):
-    return {"tick_lab": {"windows": windows, "rows": [{"rule": research.BRTI_RULE, "windows": windows, "ev_cents": ev, "se_cents": se}]}}
+    return {"tick_lab": {"quotes": "book", "windows": windows, "rows": [{"rule": research.BRTI_RULE, "windows": windows, "ev_cents": ev, "se_cents": se}]}}
 
 
 def wins(n, pnl=5.0):
     for i in range(n):
-        journal.log("yes", 0, True, pnl / 10, None, "", now=datetime(2026, 12, 1), pnl_usd=pnl, source="brti-auto", ticker=f"W{i}")
+        journal.log("yes", 0, True, pnl / 10, None, "", now=datetime(2026, 12, 1), pnl_usd=pnl, source="brti-book", ticker=f"W{i}")
 
 
 def test_real_money_is_locked_until_everything_is_there():
@@ -226,7 +229,7 @@ def test_real_money_is_locked_until_everything_is_there():
     golive.authorize(5.0, report=report())
     with pytest.raises(RiskRuleError, match="live limit"):
         golive.authorize(5.01, report=report())                            # $5 cap even though equity grew
-    journal.log("no", 0, True, -1, None, "", now=datetime(2026, 12, 2), pnl_usd=-600, source="brti-auto", ticker="BIG")
+    journal.log("no", 0, True, -1, None, "", now=datetime(2026, 12, 2), pnl_usd=-600, source="brti-book", ticker="BIG")
     assert golive.status(report=report())["locked"]                        # 100 winners but losing money
 
 
@@ -270,7 +273,7 @@ def test_page_loop_trades_from_the_recorder(monkeypatch, tmp_path):
     auto.save({"on": True})
     with TestClient(web.create_app()) as c:
         for _ in range(60):
-            s.db.execute("INSERT INTO ticks (ts, ticker, yes_ask, no_ask) VALUES (?,?,?,?)", [time.time(), "LIVE", 0.6, 0.42])
+            s.db.execute("INSERT INTO ticks (ts, ticker, yes_ask, no_ask, ind) VALUES (?,?,?,?,?)", [time.time(), "LIVE", 0.6, 0.42, BOOK])
             s.db.commit()
             time.sleep(0.05)
             tk = c.get("/api/kalshi/auto").json()["ticket"]

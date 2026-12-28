@@ -7,7 +7,7 @@ from __future__ import annotations
 import httpx
 
 from .. import config
-from ..feeds import market_view
+from ..feeds import book_quotes, market_view, parse_book
 
 
 async def open_markets(http: httpx.AsyncClient, series: str) -> list[dict]:
@@ -22,6 +22,20 @@ async def market(http: httpx.AsyncClient, ticker: str) -> dict | None:
         return None
     r.raise_for_status()
     return market_view(r.json().get("market", {}))
+
+
+async def with_book(http: httpx.AsyncClient, m: dict) -> dict:
+    """The same window with its prices taken from the order book: the market list's prices run about 25 seconds late.
+    Raises if the book can't be read, so an old price is never used instead."""
+    from ..kalshi_auth import KalshiAuth
+    url = f"{config.KALSHI_API}/markets/{m['ticker']}/orderbook"
+    try:
+        auth = KalshiAuth.from_env()
+    except Exception:  # noqa: BLE001  bad key path: same as no key
+        auth = None
+    r = await http.get(url, params={"depth": 10}, headers=auth.headers("GET", url) if auth else None)
+    r.raise_for_status()
+    return {**m, **book_quotes(parse_book(r.json()))}
 
 
 def current(markets: list[dict], now: float) -> dict | None:

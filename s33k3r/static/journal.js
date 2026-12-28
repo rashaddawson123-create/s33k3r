@@ -17,7 +17,8 @@
 
   function srcTag(r) {
     if (r.source === "kalshi-auto") return '<span class="tag off" title="Logged by the app from Kalshi\'s posted result">AUTO</span>';
-    if (r.source === "brti-auto") return '<span class="tag watch" title="Opened and settled by the auto paper trader">BOT</span>';
+    if (r.source === "brti-auto") return '<span class="tag off" title="Opened by the auto paper trader at late prices, before the price fix. Not counted.">BOT · OLD PRICES</span>';
+    if (r.source === "brti-book") return '<span class="tag watch" title="Opened and settled by the auto paper trader">BOT</span>';
     if (r.source === "kalshi") return '<span class="tag off" title="Kalshi paper ticket, settled by hand">TICKET</span>';
     return "";
   }
@@ -25,7 +26,7 @@
   function rowHtml(r) {
     const R = parseFloat(r.r_multiple), pnl = parseFloat(r.pnl_usd);
     const dir = ["yes", "no"].includes(r.direction) ? r.direction.toUpperCase() : r.direction;
-    const bot = r.source === "brti-auto", pending = !bot && !String(r.emotion).trim();
+    const bot = r.source === "brti-auto" || r.source === "brti-book", pending = !bot && !String(r.emotion).trim();
     const canDelete = r.source === "manual";
     const emo = pending ? `<button class="mini" data-act="notes" data-i="${r.index}">Add notes</button>` : esc(r.emotion) || "—";
     const act = canDelete ? `<button class="mini ghost" data-act="del" data-i="${r.index}" title="Remove a test or typo">Delete</button>` : "";

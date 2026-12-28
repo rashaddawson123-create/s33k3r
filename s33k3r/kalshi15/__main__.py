@@ -331,6 +331,8 @@ def _auto(a) -> int:
     else:
         print("No tickets settled yet.")
     print(f"Missed (price gone before it could fill): {s['missed']}")
+    if r["late"]:
+        print(f"Not counted: {r['late']} older tickets opened at late prices, before the price fix.")
     return 0
 
 

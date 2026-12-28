@@ -94,9 +94,11 @@ def settle(result: str, rule_followed: bool, emotion: int | None, lesson: str, n
     pnl, r = settle_pnl(won, t["contracts"], t["cost"])
     if bot:
         lesson = f"Auto BRTI rule: fair {t['prob_win']:.0%} vs {t['price'] * 100:.0f}¢ paid. Pillars not used."
+    # a ticket opened just before the price fix can settle after it: it stays with the old, late-priced ones
+    source = journal.AUTO_SOURCE if t.get("quotes") == "book" else journal.LATE_SOURCE
     row = journal.log(t["side"], t["score"], rule_followed, r, None if auto else emotion, "" if auto and not bot else lesson,
                       now=datetime.fromtimestamp(now), path=path, pnl_usd=pnl,
-                      source=journal.AUTO_SOURCE if bot else "kalshi-auto" if auto else "kalshi", ticker=t["ticker"], prob_win=t.get("prob_win"),
+                      source=source if bot else "kalshi-auto" if auto else "kalshi", ticker=t["ticker"], prob_win=t.get("prob_win"),
                       result=result)
     _path(path).unlink()
     return {"row": row, "won": won, "pnl": pnl, "r": r, "ticket": t}

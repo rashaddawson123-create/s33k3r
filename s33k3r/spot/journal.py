@@ -9,8 +9,10 @@ source: "manual"      typed in by hand (spot results, or anything logged from th
         "kalshi"      a paper ticket settled by hand
         "kalshi-auto" a paper ticket the app settled itself from Kalshi's posted result; emotion and lesson
                       stay blank until you add them ("notes to add")
-        "brti-auto"   a ticket the auto paper trader opened and settled itself (kalshi15/auto.py): no emotion,
-                      no pillar score
+        "brti-book"   a ticket the auto paper trader opened and settled itself (kalshi15/auto.py), at order book
+                      prices: no emotion, no pillar score
+        "brti-auto"   the same from before the price fix, when entries used late prices. Kept, but left out of the
+                      bot's results and the count toward 100
 
 Rows are never edited except to add those notes. A typed-in row can be deleted (with a reason, kept in
 journal_deleted.csv); a row logged from a Kalshi ticket can't, and nothing can be deleted to get out of
@@ -18,7 +20,7 @@ today's lock.
 
 The day is the computer's local calendar day. Today's P&L and today's losing streak decide the lock,
 so a new day starts unlocked. Equity = starting balance + every P&L logged so far. The auto paper trader's rows
-("brti-auto") are left out of all of that: it has its own paper balance, so its losses never lock your session.
+(both kinds) are left out of all of that: it has its own paper balance, so its losses never lock your session.
 """
 from __future__ import annotations
 
@@ -35,7 +37,9 @@ FIELDS = ["date_time", "direction", "score", "rule_followed", "r_multiple", "pnl
           "source", "ticker", "prob_win", "result"]
 BASE_FIELDS = FIELDS[:8]           # the columns every journal has had (older files stop here)
 TICKET_SOURCES = ("kalshi", "kalshi-auto")
-AUTO_SOURCE = "brti-auto"          # kept out of TICKET_SOURCES: a different strategy, never compared with the backtest
+LATE_SOURCE = "brti-auto"          # the auto trader's tickets from before the price fix: their entry prices were late
+AUTO_SOURCE = "brti-book"
+BOT_SOURCES = (LATE_SOURCE, AUTO_SOURCE)   # kept out of TICKET_SOURCES: a different strategy, never compared with the backtest
 GOAL_PROFITABLE = 100              # profitable paper trades (rules followed) before real money is even discussed
 DEFAULT_ACCOUNT = {"start_equity": 1000.0, "risk_pct": 1.0, "daily_loss_pct": 2.0, "max_consec_losses": 2}
 
@@ -81,7 +85,7 @@ def _write_all(rs: list[dict], path: Path | None = None) -> None:
 def state(now: datetime | None = None, path: Path | None = None) -> dict:
     """Equity, today's P&L and losing streak, trade count and whether the session is locked."""
     now = now or datetime.now()
-    acct, rs = load_account(path), [r for r in rows(path) if r["source"] != AUTO_SOURCE]
+    acct, rs = load_account(path), [r for r in rows(path) if r["source"] not in BOT_SOURCES]
     equity = acct["start_equity"] + sum(float(r["pnl_usd"]) for r in rs)
     today = [r for r in rs if r["date_time"][:10] == now.strftime("%Y-%m-%d")]
     streak = 0
@@ -114,7 +118,7 @@ def log(direction: str, score: int, rule_followed: bool, r_multiple: float, emot
         raise ValueError("direction must be long, short, yes or no")
     if not 0 <= score <= 4:
         raise ValueError("confluence score is 0–4")
-    pending = source in ("kalshi-auto", AUTO_SOURCE)
+    pending = source in ("kalshi-auto", *BOT_SOURCES)
     if not (pending and emotion is None) and not (emotion is not None and 1 <= emotion <= 5):
         raise ValueError("emotional state is 1–5")
     now = now or datetime.now()
@@ -157,7 +161,7 @@ def delete(index: int, date_time: str, reason: str, now: datetime | None = None,
     if not str(reason).strip():
         raise ValueError("say why the row is being deleted (e.g. 'test entry')")
     rs, r = _find(index, date_time, path)
-    if r["source"] in (*TICKET_SOURCES, AUTO_SOURCE):
+    if r["source"] in (*TICKET_SOURCES, *BOT_SOURCES):
         raise RiskRuleError("this row was logged from a Kalshi paper ticket's real result: it stays in the journal")
     now = now or datetime.now()
     st = state(now, path)
@@ -216,9 +220,9 @@ def stats(rs: list[dict] | None = None, path: Path | None = None) -> dict:
                 "avg_emotion": sum(emo) / len(emo) if emo else None, "worst_streak": worst}
 
     out = block(rs)
-    good = sum(1 for x in rs if float(x["r_multiple"]) > 0 and x["rule_followed"] == "Y")
+    good = sum(1 for x in rs if float(x["r_multiple"]) > 0 and x["rule_followed"] == "Y" and x["source"] != LATE_SOURCE)
     out.update(profitable_rule_followed=good, goal=GOAL_PROFITABLE, goal_pct=min(good / GOAL_PROFITABLE, 1.0),
-               notes_to_add=sum(1 for x in rs if not str(x["emotion"]).strip() and x["source"] != AUTO_SOURCE),
+               notes_to_add=sum(1 for x in rs if not str(x["emotion"]).strip() and x["source"] not in BOT_SOURCES),
                kalshi=block([x for x in rs if x["direction"] in ("yes", "no")]),
                spot=block([x for x in rs if x["direction"] in ("long", "short")]))
     return out
