@@ -16,6 +16,11 @@
 .facts{display:flex;gap:26px;flex-wrap:wrap}
 .facts b{display:block;font:600 24px var(--mono);color:var(--bright);margin-top:2px}
 .facts .clock b{color:var(--amber)}
+.chartbox{position:relative}
+#ownChart{height:100%}
+#recChart{display:block;width:100%;height:700px;border:0;background:transparent}
+.chartbox:not(.rec) #recChart{position:absolute;inset:0 auto auto 0;visibility:hidden;pointer-events:none}
+.chartbox.rec #ownChart{display:none}
 .take{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
 .btn.go{background:linear-gradient(#42E29B,#1FA56C);color:#062012;border-color:transparent}
 .btn.go.no{background:linear-gradient(#FB7185,#D9415A);color:#2A0710}
@@ -87,14 +92,15 @@
 
   <!-- 3. chart + missing -->
   <div class="row">
-    <section class="card main-col" aria-label="1-minute chart">
-      <div class="title-row"><h2><span id="assetName2">BTC</span> · 1m</h2><span class="note">The engine's own 1-minute candles, with this window's strike</span></div>
+    <div class="main-col chartbox" id="recBox"><iframe id="recChart" title="Live chart from the recorder"></iframe>
+    <section class="card" id="ownChart" aria-label="1-minute chart">
+      <div class="title-row"><h2><span id="assetName2">BTC</span> · 1m</h2><span class="note" id="ownNote">The engine's own 1-minute candles, with this window's strike</span></div>
       <div id="chart"></div>
       <div class="legend">
         <span><i style="border-top:2px solid #F6C560"></i>strike (YES wins at or above it)</span>
         <span><i style="border-top:2px dashed #9B87FF"></i>1 × 1m ATR buffer</span>
       </div>
-    </section>
+    </section></div>
     <section class="card side-col" aria-label="What's missing" style="display:flex;flex-direction:column;gap:14px">
       <h2 id="sideTitle">What's missing</h2>
       <div id="missing" class="empty">Run a check to see the first missing factor.</div>
@@ -233,6 +239,26 @@ setInterval(() => {
   if (s === 0 && $("auto").checked && !busy) run();
 }, 1000);
 
+// The chart is the recorder's own Live chart, shown in a frame, so both pages always draw the same thing. The simple chart
+// below stands in for it in Sim, when the recorder isn't answering, and (empty) while the session is locked.
+const REC = `http://${location.hostname}:8000`;
+let recCoin = null;
+function pickChart() {
+  const live = last && !last.sim && !last.account.locked;
+  $("recBox").classList.toggle("rec", !!(live && recCoin && recCoin === last.asset.key));
+  $("ownNote").textContent = live && !recCoin ? "Simple chart: the full one appears when the recorder is running" : "The engine's own 1-minute candles, with this window's strike";
+}
+if (location.port !== "8000" && window.parent === window) {          // on port 8000 this page would only be framing itself
+  const load = () => { if (!recCoin) $("recChart").src = REC + "/?panel=chart"; };
+  window.addEventListener("message", e => {
+    if (e.origin !== REC || e.source !== $("recChart").contentWindow || !(e.data && e.data.s33k3rChart > 0)) return;
+    $("recChart").style.height = e.data.s33k3rChart + "px";
+    if (recCoin !== e.data.coin) { recCoin = e.data.coin; pickChart(); }
+  });
+  load(); setInterval(load, 30000);                                  // the recorder may start after this page
+}
+
+const localTime = t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
 function makeChart() {
   chart = LightweightCharts.createChart($("chart"), {
     autoSize: true,
@@ -241,7 +267,9 @@ function makeChart() {
     rightPriceScale: {borderColor: "rgba(165,150,255,.12)"},
     timeScale: {borderColor: "rgba(165,150,255,.12)", timeVisible: true, secondsVisible: false, rightOffset: 4},
     crosshair: {mode: 0},
+    localization: {timeFormatter: localTime},
   });
+  chart.timeScale().applyOptions({tickMarkFormatter: localTime});
   candles = chart.addCandlestickSeries({upColor: "#42E29B", downColor: "#FB7185", borderVisible: false, wickUpColor: "#42E29B", wickDownColor: "#FB7185"});
 }
 
@@ -516,7 +544,7 @@ async function run() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
     last = d; clockSkew = d.checked_at - Date.now() / 1000; $("err").hidden = true;
-    drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); drawChart(d);
+    drawVerdict(d); drawAccount(d.account); drawTicket(d.ticket); pickChart(); drawChart(d);
     if (d.auto_settled) {
       const a = d.auto_settled;
       Journal.apply(d); loadTrack();
