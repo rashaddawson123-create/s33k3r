@@ -117,7 +117,9 @@ async def fetch_all(http: httpx.AsyncClient | None = None, asset: str | None = N
     try:
         async def markets():
             try:
-                return await mk.open_markets(http, a.series)
+                ms = await mk.open_markets(http, a.series)
+                live = mk.current(ms, time.time())
+                return [await mk.with_book(http, live)] if live else []
             except Exception as e:  # noqa: BLE001
                 raise KalshiError(f"Kalshi markets didn't load ({spot_data._why(e)})") from e
         (hsrc, h), (msrc, ones), quotes, ms, index = await asyncio.gather(

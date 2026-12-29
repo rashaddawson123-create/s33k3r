@@ -38,6 +38,7 @@ from pathlib import Path
 
 from .. import config
 from ..model import fair_prob_yes, sigma_from_closes
+from ..store import BOOK_TICK
 from . import backtest as B
 from . import news
 from .risk import contracts_for, settle_pnl
@@ -296,12 +297,13 @@ def brti_pick(p: float, ya: float | None, na: float | None, th: float) -> tuple[
 
 
 def tick_lab(db: sqlite3.Connection, stale: float = STALE, slip: float = SLIP) -> dict:
-    """BRTI-based fair value vs the recorded Kalshi ask, from the v1 recorder's tables (if any)."""
+    """BRTI-based fair value vs the recorded Kalshi ask, from the v1 recorder's tables (if any).
+    Only ticks with order book prices count: earlier ones came from Kalshi's market list, which ran about 25 seconds late."""
     try:
         idx = db.execute("SELECT ts, value FROM index_values ORDER BY ts").fetchall()
         wins = {r[0]: r[1:] for r in db.execute(
             "SELECT ticker, open_ts, close_ts, strike, result FROM windows WHERE result IN ('yes','no')")}
-        ticks = db.execute("SELECT ts, ticker, secs_left, yes_bid, yes_ask FROM ticks ORDER BY ts").fetchall()
+        ticks = db.execute(f"SELECT ts, ticker, secs_left, yes_bid, yes_ask FROM ticks WHERE {BOOK_TICK} ORDER BY ts").fetchall()
     except sqlite3.Error:
         return {"windows": 0, "rows": [], "note": "No second-by-second recordings yet."}
     its = [r[0] for r in idx]
@@ -335,9 +337,9 @@ def tick_lab(db: sqlite3.Connection, stale: float = STALE, slip: float = SLIP) -
                 rows.append({"rule": _brti_label(th, label), "windows": len(ev),
                              "ev_cents": statistics.mean(ev) * 100, "se_cents": None if se is None else se * 100})
     n = len({c[0] for c in cands})
-    return {"windows": n, "rows": rows, "stale_secs": stale,
+    return {"windows": n, "rows": rows, "stale_secs": stale, "quotes": "book",
             "note": ("Second-by-second data from the v1 recorder. Per $1 contract, after the taker fee and 1¢ slippage. "
-                     f"{n} recorded windows: judge nothing under ~300.")}
+                     f"{n} recorded windows with real order book prices: judge nothing under ~300.")}
 
 
 # -------------------------------------------------------------------------------------- run
@@ -416,8 +418,8 @@ def verdict(rep: dict) -> list[str]:
     if lab.get("windows"):
         out.append(f"Second-by-second lab (real BRTI index, {lab['windows']} recorded windows): "
                    + ("some rules look positive, " if good else "no clear edge yet, ")
-                   + "but that's far too few windows. Keep the v1 recorder running to build this up; "
-                     "this is where fast traders' edge lives, if anywhere.")
+                   + ("but that's far too few windows. Keep the v1 recorder running to build this up."
+                      if lab["windows"] < 300 else "judge it on the fixed 4¢ any-time rule's whole 95% range."))
     else:
         out.append("No second-by-second recordings yet. Running the v1 recorder (python -m s33k3r, with your Kalshi "
                    "key) records the real settlement index every second, which is what a real edge would need.")

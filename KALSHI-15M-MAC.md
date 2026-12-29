@@ -90,6 +90,11 @@ while that Terminal window is open and the Mac is awake; you don't need the brow
 - **Journal:** its rows are marked **BOT** and count toward the 100, but its results are kept apart from your own
   tickets and the backtest comparison. Its tickets can't be cancelled, settled by hand or deleted.
 
+**Price fix, Dec 28, 2026:** prices used to come from Kalshi's market list, which ran about 25 seconds late and made
+contracts look about 6¢ cheaper than they were. The recorder, the bot and the live checks now read the order book. The
+300-window test, the bot's results and the count toward 100 only use what came after the fix. Older bot tickets stay in
+the journal, marked **BOT · OLD PRICES**.
+
 It reads the recorder's file without changing it. `python -m s33k3r.kalshi15 auto` prints its results, and
 `auto --off` switches it off.
 
@@ -210,8 +215,8 @@ Kalshi settles on CF Benchmarks' BRTI, averaged over the last minute. With your 
 - live checks price the contract from BRTI itself, including the final-minute average, instead of exchange
   prices (the page's source line says **+ BRTI**)
 - the original recorder saves BRTI every second plus Kalshi's prices every couple of seconds. The research
-  command's **second-by-second lab** tests on those. It had 48 windows from Dec 16–19, which looked positive
-  but is far too few. Leave the recorder running as much as you can, in its own Terminal window:
+  command's **second-by-second lab** tests on those. The first 369 windows used late prices, so they don't
+  count (at real prices the rule lost about 2–5¢ a contract). Leave the recorder running as much as you can, in its own Terminal window:
 
 ```bash
 cd ~/s33k3r && source .venv/bin/activate

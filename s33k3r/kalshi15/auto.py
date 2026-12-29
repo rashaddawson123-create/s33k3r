@@ -2,7 +2,7 @@
 
 The rule is fixed in advance and is the one the second-by-second lab measures (research.brti_fair / brti_pick):
 price the window from BRTI, the index Kalshi settles on, and buy the side that is at least 4¢ cheaper than its
-fair chance after the fee. It does NOT use the four pillars; its trades are logged as "brti-auto" so they never
+fair chance after the fee. It does NOT use the four pillars; its trades are logged as "brti-book" so they never
 mix with the live rules' results.
 
 How a paper fill works (harsher than the lab, on purpose):
@@ -15,6 +15,9 @@ Risk: 1% of its own paper balance per ticket, one ticket at a time (yours or its
 no session lock: Rashad asked for it to keep going after losses (2026-12-22), to collect more data. That applies to
 these paper tickets only. Your own tickets keep both locks, and so does real money (golive.py). Windows touching scheduled
 news and volatility jumps are skipped.
+
+Prices come from Kalshi's order book. Until 2026-12-28 they came from its market list, which ran about 25 seconds late,
+so the results and the missed count start over from the fix (older tickets stay in the journal as "brti-auto").
 
 Data: the v1 recorder's database, opened read-only, while the recorder runs. Otherwise Kalshi's API directly, which
 needs the read-only key in .env. Nothing here can place an order.
@@ -33,6 +36,7 @@ import httpx
 from .. import config
 from ..spot import journal
 from ..spot.risk import RiskRuleError
+from ..store import BOOK_TICK
 from . import assets, data, market, news, paper, research
 from .risk import FEE_RATE, contracts_for, fee_total
 
@@ -54,7 +58,10 @@ def _path(path: Path | None = None) -> Path:
 
 def load(path: Path | None = None) -> dict:
     p = _path(path)
-    return {"on": False, "missed": 0, **(json.loads(p.read_text()) if p.exists() else {})}
+    s = {"on": False, "missed": 0, **(json.loads(p.read_text()) if p.exists() else {})}
+    if s.get("quotes") != "book":        # saved before the price fix: its misses belong to the old results
+        s["missed"] = 0
+    return {**s, "quotes": "book"}
 
 
 def save(changes: dict, path: Path | None = None) -> dict:
@@ -80,9 +87,9 @@ def recorder_look(now: float, db_path: Path | None = None) -> dict | None:
     except sqlite3.Error:
         return None
     try:
-        t = db.execute("SELECT ts, ticker, yes_ask, no_ask, yes_ask_size, no_ask_size FROM ticks "
+        t = db.execute(f"SELECT ts, ticker, yes_ask, no_ask, yes_ask_size, no_ask_size, {BOOK_TICK} FROM ticks "
                        "ORDER BY rowid DESC LIMIT 1").fetchone()
-        if not t or now - t[0] > MAX_AGE:
+        if not t or now - t[0] > MAX_AGE or not t[6]:     # a recorder from before the price fix isn't traded on
             return None
         w = db.execute("SELECT open_ts, close_ts, strike, strike_source FROM windows WHERE ticker=?", [t[1]]).fetchone()
         idx = db.execute("SELECT ts, value FROM index_values WHERE ts >= ? ORDER BY ts", [now - HISTORY_SECS]).fetchall()
@@ -107,13 +114,15 @@ async def api_look(http: httpx.AsyncClient | None = None) -> dict | None:
         if not idx:
             return None
         m = market.current(await market.open_markets(http, a.series), time.time())
+        asked = time.time()
+        m = m and await market.with_book(http, m)
     except httpx.HTTPError:
         return None
     finally:
         if own:
             await http.aclose()
     now = time.time()
-    if not m or now - idx[-1][0] > MAX_AGE:
+    if not m or now - idx[-1][0] > MAX_AGE or now - asked > MAX_AGE:
         return None
     return {"ts": now, "ticker": m["ticker"], "yes_ask": m["yes_ask"], "no_ask": m["no_ask"],
             "yes_size": m["yes_ask_size"], "no_size": m["no_ask_size"], "open_ts": m["open_ts"],
@@ -232,7 +241,7 @@ class AutoTrader:
             t = paper.open_ticket({"ticker": look["ticker"], "side": order["side"], "price": order["limit"], **got,
                                    "prob_win": order["prob_win"], "edge": order["edge"], "strike": look["strike"],
                                    "score": 0, "close_ts": look["close_ts"], "opened_ts": now, "sim": False,
-                                   "strategy": STRATEGY})
+                                   "strategy": STRATEGY, "quotes": "book"})
         except RiskRuleError as e:
             self.message = f"Not opened: {e}."
             return None
@@ -242,12 +251,13 @@ class AutoTrader:
 
 # ------------------------------------------------------------------------------------- results
 def results(path: Path | None = None) -> dict:
-    """The auto trader's own tickets only."""
+    """The auto trader's own tickets since the price fix. `late` counts the older ones, which aren't judged."""
+    late = sum(r["source"] == journal.LATE_SOURCE for r in journal.rows(path))
     rs = [r for r in journal.rows(path) if r["source"] == journal.AUTO_SOURCE]
     pnl = [float(r["pnl_usd"]) for r in rs]
     n = len(pnl)
     out = {"balance": round(journal.load_account(path)["start_equity"] + sum(pnl), 2), "trades": n, "wins": sum(x > 0 for x in pnl), "pnl": round(sum(pnl), 2),
-           "win_rate": None, "pnl_per_trade": None, "ci_low": None, "ci_high": None}
+           "win_rate": None, "pnl_per_trade": None, "ci_low": None, "ci_high": None, "late": late}
     if n:
         mean = sum(pnl) / n
         out.update(win_rate=out["wins"] / n, pnl_per_trade=mean)

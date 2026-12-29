@@ -76,6 +76,10 @@ def _reason_kind(reason: str) -> str:
     return reason or "other"
 
 
+# Ticks recorded with order book prices carry this in `ind`. Earlier ones used Kalshi's market list, which ran late.
+BOOK_TICK = "instr(ind, '\"quotes\": \"book\"') > 0"
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

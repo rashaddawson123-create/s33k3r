@@ -234,6 +234,8 @@ def test_fetch_all_reads_kalshi_and_falls_back_on_candles(monkeypatch):
             return httpx.Response(200, json={"markets": [{
                 "ticker": "KXBTC15M-LIVE", "open_time": _iso(o), "close_time": _iso(o + 900), "status": "active",
                 "floor_strike": 100000.5, "yes_ask_dollars": "0.5600", "no_ask_dollars": "0.4600"}]})
+        if "kalshi" in host and path.endswith("/orderbook"):
+            return httpx.Response(200, json={"orderbook_fp": {"yes_dollars": [["0.5400", "10"]], "no_dollars": [["0.4300", "10"]]}})
         if "coinbase" in host and "candles" in path:
             g = int(req.url.params["granularity"])
             end = now // g * g
@@ -245,7 +247,7 @@ def test_fetch_all_reads_kalshi_and_falls_back_on_candles(monkeypatch):
             return await data.fetch_all(http)
     d = asyncio.run(go())
     assert d["market"]["ticker"] == "KXBTC15M-LIVE" and d["market"]["floor_strike"] == 100000.5
-    assert d["market"]["yes_ask"] == 0.56 and d["source"] == "Coinbase" and len(d["m1"]) >= 100
+    assert d["market"]["yes_ask"] == 0.57 and d["source"] == "Coinbase" and len(d["m1"]) >= 100
 
 
 def test_only_btc_for_now_but_pluggable():

@@ -25,7 +25,7 @@ def db(tmp_path):
     return p
 
 
-def add_ticks(path, n_windows=4):
+def add_ticks(path, n_windows=4, ind='{"quotes": "book"}'):
     db = sqlite3.connect(path)
     db.executescript("""CREATE TABLE index_values (ts REAL PRIMARY KEY, value REAL);
         CREATE TABLE windows (ticker TEXT, open_ts REAL, close_ts REAL, strike REAL, strike_source TEXT, p_5m REAL,
@@ -40,8 +40,8 @@ def add_ticks(path, n_windows=4):
         db.execute("INSERT INTO windows (ticker, open_ts, close_ts, strike, result) VALUES (?,?,?,?,?)",
                    (f"W{k}", op, op + 900, 100_000 + (op - t0) * 0.5, "yes"))
         for s in range(10, 900, 30):
-            db.execute("INSERT INTO ticks (ts, ticker, secs_left, yes_bid, yes_ask) VALUES (?,?,?,?,?)",
-                       (op + s, f"W{k}", 900 - s, 0.50, 0.52))
+            db.execute("INSERT INTO ticks (ts, ticker, secs_left, yes_bid, yes_ask, ind) VALUES (?,?,?,?,?,?)",
+                       (op + s, f"W{k}", 900 - s, 0.50, 0.52, ind))
     db.commit()
     db.close()
 
@@ -61,6 +61,11 @@ def test_tick_lab_reads_the_recorder(db):
     add_ticks(db)
     lab = R.tick_lab(sqlite3.connect(db))
     assert lab["windows"] == 4 and lab["rows"] and all(r["windows"] <= 4 for r in lab["rows"])
+
+
+def test_tick_lab_ignores_late_prices(db):
+    add_ticks(db, ind="{}")
+    assert R.tick_lab(sqlite3.connect(db))["windows"] == 0
 
 
 def test_edge_status_and_unproven_label(db, tmp_path, capsys):

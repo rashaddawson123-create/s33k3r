@@ -13,7 +13,7 @@ Unlocks only when all three are true:
 
 Then the limits: 0.5% of equity and never more than $5 a ticket, one ticket at a time, and the same session lock.
 The auto trader's paper tickets run without that lock and are left out of it, so real orders must never be logged under
-the "brti-auto" source: their losses have to count.
+the "brti-book" source: their losses have to count.
 """
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ LIVE_MAX_TICKET = 5.00
 
 def _edge(rep: dict | None) -> tuple[bool, str]:
     lab = (rep or {}).get("tick_lab") or {}
+    if lab.get("quotes") != "book":      # a test run before the price fix used late prices: it proves nothing
+        lab = {}
     n = lab.get("windows", 0)
     row = next((r for r in lab.get("rows", []) if r["rule"] == research.BRTI_RULE), None)
     if not row or row["se_cents"] is None:
