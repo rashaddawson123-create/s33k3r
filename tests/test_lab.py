@@ -162,6 +162,9 @@ def test_one_exam_each_after_a_passed_screen_and_a_yearly_limit(lab, monkeypatch
     d = bars(1300)
     f = lab / "mine.py"
     f.write_text((IDEAS / "breakout.py").read_text())
+    with pytest.raises(store.LabError, match="losing side"):
+        store.screen(f, d)
+    f.write_text(f.read_text() + '\nLOSING_SIDE = "Traders who sell into strength too early, out of habit, and buy back higher."\n')
     ask = dict(name="n", plain="p", source="s", source_data_to="2025-01")
     with pytest.raises(store.LabError, match="screen"):
         store.exam(f, d, **ask)

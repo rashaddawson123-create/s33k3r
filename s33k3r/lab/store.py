@@ -75,10 +75,14 @@ def exams_left(reg: dict, now: datetime | None = None) -> int:
 
 def screen(path: Path, d: dict) -> dict:
     fn = engine.load_idea(path)
+    if len(fn.losing_side) < 40:
+        raise LabError(f"{Path(path).stem} doesn't say who is on the losing side and why they'd keep losing. "
+                       "Add it to the file as LOSING_SIDE before testing")
     engine.check_no_lookahead(fn, d)
     r = gate.screen(d, engine.weights(fn, d))
     reg = read()
-    reg["screened"].append({"id": Path(path).stem, "hash": engine.file_hash(path), "at": _now().isoformat(), **r})
+    reg["screened"].append({"id": Path(path).stem, "hash": engine.file_hash(path), "at": _now().isoformat(),
+                            "losing_side": fn.losing_side, **r})
     write(reg)
     return r
 

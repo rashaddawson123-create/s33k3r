@@ -19,6 +19,9 @@ An idea is one file with `weights(d)`: given weekday BTC and ETH bars, it return
 each coin after each bar. No shorting, no borrowing, no looking ahead (the lab checks). An optional `SETTINGS` list gives
 other settings that recalibration may try; the first one is what gets examined.
 
+The file must also say, in `LOSING_SIDE`, who is on the other side of its trades and why they'd keep losing. It's written
+before any test and frozen with the code. (Required since 2026-12-29, at Rashad's request. The first four ideas came before.)
+
 1. **Screen** on June 2018 to December 2021: it must make money, with at most a 20% chance of luck.
 2. **Exam** on January 2022 onward, once per idea, at most 20 a year. It must make money (also one day late, and at
    triple cost), with at most a 1% chance of luck, a worst drop within 35%, and results less than 0.8 correlated with
