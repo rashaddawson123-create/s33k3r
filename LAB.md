@@ -9,7 +9,7 @@ export S33K3R_LAB_DIR=data/lab              # where its records live
 python -m s33k3r.lab status
 python -m s33k3r.lab update                 # trade and log every finished day
 python -m s33k3r.lab screen idea.py         # first look, 2018 to 2021
-python -m s33k3r.lab exam idea.py --name "..." --plain "..." --source "..."   # its one try, 2022 onward
+python -m s33k3r.lab exam idea.py --name "..." --plain "..." --source "..." --source-data-to 2022-01   # its one try, 2022 onward
 python -m s33k3r.lab page page/index.html
 ```
 
@@ -22,7 +22,7 @@ other settings that recalibration may try; the first one is what gets examined.
 1. **Screen** on June 2018 to December 2021: it must make money, with at most a 20% chance of luck.
 2. **Exam** on January 2022 onward, once per idea, at most 20 a year. It must make money (also one day late, and at
    triple cost), with at most a 1% chance of luck, a worst drop within 35%, and results less than 0.8 correlated with
-   every strategy already running.
+   every strategy that ever got in.
 3. **Paper**: it joins the bot from the next close, on prices that didn't exist when its code was frozen.
 
 "Chance of luck" slides the strategy's own buy and sell pattern to every other starting point in the period, and counts how
@@ -38,7 +38,7 @@ The slow trend strategy is the starter. It **failed** the 1% luck check (about 5
 | Bench | Every 63 trading days | Its total is below what the exam says should happen 1 time in 100 |
 | Bring back | Every 63 trading days | Its total and its drop are back in the normal range |
 | Recalibrate | Every 126 trading days | The setting with the best history runs beside the current one for the next 126 days, and takes over only if clearly better |
-| Proven | Every 252 trading days | The low end of its likely growth is above zero, stricter as more strategies get in |
+| Proven | Every 252 trading days | It grew, and beat always holding its own average amount, by more than luck explains. Stricter with more strategies and more checks |
 | Hold off | Each run | Prices are late, missing, or differ from Coinbase by more than 1.5% |
 
 Decisions take effect from the next close. A missed run changes nothing: the next one replays the missing days with the
@@ -47,6 +47,10 @@ same frozen rules. Ledger rows are never rewritten, and a run stops if a replay 
 These numbers were fixed before any new idea was tried. Don't loosen them because of a result.
 
 ## What it assumes
+
+- The exam isn't fully unseen. Ideas published after 2022 had seen part of it (`source_data_to` records how much), and the
+  trend strategy was picked after research on it. Only the paper account is a fresh test.
+- Yearly figures count 252 bars a year, but there are about 261, so they're slightly understated.
 
 - Trades at the weekday 21:00 UTC price, 0.03% cost per dollar traded and 0.25% a year, like a low-cost Bitcoin fund.
   Coinbase or Kraken fees would eat most of the trend strategy's gain.

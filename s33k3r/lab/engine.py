@@ -42,10 +42,12 @@ def weights(fn, d: dict[str, pd.DataFrame], setting: int = 0) -> pd.DataFrame:
 
 def check_no_lookahead(fn, d: dict[str, pd.DataFrame], cuts: int = 40, seed: int = 0) -> None:
     """Re-run on shortened data: a weight that changes once later prices are hidden was using the future."""
-    n = len(d["BTC"])
+    n, rng = len(d["BTC"]), np.random.default_rng(seed)
     for s in range(len(getattr(fn, "settings", [{}]))):
         full = weights(fn, d, s)
-        for k in np.random.default_rng(seed + s).integers(n // 4, n - 1, cuts):
+        # every day it trades and the day before, where peeking would show, plus some days at random
+        moved = np.flatnonzero(np.abs(np.diff(full.to_numpy(), axis=0)).max(1) > 1e-9) + 1
+        for k in sorted({*moved, *(moved - 1), *rng.integers(n // 4, n - 1, cuts)} - {n - 1}):
             part = weights(fn, {a: x.iloc[:k + 1] for a, x in d.items()}, s)
             if not np.allclose(part.to_numpy(), full.iloc[:k + 1].to_numpy(), atol=1e-9):
                 raise IdeaError(f"looks ahead: its weights up to {full.index[k].date()} depend on later prices")

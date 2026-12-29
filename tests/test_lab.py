@@ -159,10 +159,10 @@ def test_bot_splits_money_and_drops_a_benched_strategy(lab):
 
 
 def test_one_exam_each_after_a_passed_screen_and_a_yearly_limit(lab, monkeypatch):
-    d = bars()
+    d = bars(1300)
     f = lab / "mine.py"
     f.write_text((IDEAS / "breakout.py").read_text())
-    ask = dict(name="n", plain="p", source="s")
+    ask = dict(name="n", plain="p", source="s", source_data_to="2025-01")
     with pytest.raises(store.LabError, match="screen"):
         store.exam(f, d, **ask)
     monkeypatch.setattr(gate, "screen", lambda d, w: {"passed": True})
@@ -215,9 +215,38 @@ def test_challenger_needs_a_clear_win():
 
 
 def test_proven_is_a_high_bar():
-    up = np.exp(np.cumsum(np.random.default_rng(1).normal(.004, .005, 253)))
-    assert gate.proven_growth(up, 1) > 0
-    assert gate.proven_growth(np.exp(np.cumsum(np.random.default_rng(1).normal(.0003, .012, 253))), 1) < 0
+    acc = lambda m, s, seed: np.exp(np.cumsum(np.random.default_rng(seed).normal(m, s, 253)))  # noqa: E731
+    flat = np.ones(253)
+    assert gate.proven_growth(acc(.004, .005, 1), flat, 1, 1) > 0
+    assert gate.proven_growth(acc(.0003, .012, 1), flat, 1, 1) < 0
+    up = acc(.004, .005, 1)
+    assert gate.proven_growth(up, up, 1, 1) <= 0       # only as good as always holding: a rising market, not skill
+    assert gate.proven_growth(up, flat, 3, 2) < gate.proven_growth(up, flat, 1, 1)
+
+
+def test_rare_peeking_is_always_caught():
+    d = bars(900)
+
+    def month_end(x):   # trades once a month, one day before knowing it should
+        c = x["BTC"]["close"]
+        end = pd.Series(c.index.month, c.index) != pd.Series(c.index.month, c.index).shift(-1)
+        return flat_weights(x, (c.shift(-1) > c).astype(float).where(end).ffill().fillna(0))
+
+    def dodge(x):       # steps aside the day before a crash
+        r = x["BTC"]["close"].pct_change().shift(-1)
+        return flat_weights(x, np.where(r < -0.08, 0.0, 1.0))
+    for seed in range(8):
+        for f in (month_end, dodge):
+            with pytest.raises(engine.IdeaError, match="looks ahead"):
+                engine.check_no_lookahead(f, d, seed=seed)
+
+
+def test_a_refused_request_becomes_a_hold_off(lab, monkeypatch):
+    class Http:
+        def get(self, url, params):
+            return data.httpx.Response(418)
+    with pytest.raises(data.BadData, match="418"):
+        data._page(Http(), {})
 
 
 def test_bad_prices_are_caught():

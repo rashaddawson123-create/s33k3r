@@ -118,7 +118,9 @@ def build(d: dict) -> str:
             ideas += _row([x["id"].replace("_", " ").capitalize(), "Failed the first look, 2018 to 2021", "Not tested",
                            "Not tested", f"{x['luck']:.0%} in the first look"])
     rules = (f"An idea joins only if it passes on prices from 2022 on, with at most a {gate.EXAM_P:.0%} chance that it's "
-             f"luck. Each gets one try, and there are {gate.EXAMS_PER_YEAR} tries a year ({store.exams_left(reg)} left).")
+             f"luck. Each gets one try, and there are {gate.EXAMS_PER_YEAR} tries a year ({store.exams_left(reg)} left). "
+             "Ideas published after 2022 had already seen some of these prices, and Slow trend was picked after research on "
+             "them, so their results here look better than they should. Only the paper account is a fresh test.")
     data = json.dumps({"days": since, "lines": lines}).replace("<", "\\u003c")
     out = TEMPLATE
     for k, v in {"TOP": top, "ALT": e(note), "NOTE": e(note), "STRATS": strats, "EVENTS": events, "RULES": e(rules),

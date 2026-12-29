@@ -4,7 +4,7 @@
     python -m s33k3r.lab update                 # log every finished trading day not logged yet
     python -m s33k3r.lab page out/index.html    # write the results page
     python -m s33k3r.lab screen idea.py         # try an idea on 2018-2021
-    python -m s33k3r.lab exam idea.py --name "..." --plain "..." --source "..."   # its one try on 2022 onward
+    python -m s33k3r.lab exam idea.py --name "..." --plain "..." --source "..." --source-data-to 2022-01   # its one try on 2022 onward
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_parser("screen").add_argument("file", type=Path, nargs="+")
     e = s.add_parser("exam")
     e.add_argument("file", type=Path)
-    for x in ("name", "plain", "source"):
+    for x in ("name", "plain", "source", "source-data-to"):
         e.add_argument("--" + x, required=True)
     a = p.parse_args(argv)
     try:
@@ -68,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                 except engine.IdeaError as err:
                     print(f"{f.stem} rejected: {err}")
         else:
-            print(json.dumps(store.exam(a.file, data.load(), a.name, a.plain, a.source), indent=1))
+            print(json.dumps(store.exam(a.file, data.load(), a.name, a.plain, a.source,
+                                        a.source_data_to), indent=1))
     except (store.LabError, engine.IdeaError) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 1

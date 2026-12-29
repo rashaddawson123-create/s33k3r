@@ -100,7 +100,14 @@ def clearly_better(new: np.ndarray, old: np.ndarray) -> bool:
     return bool(np.abs(diff).max() > 1e-12 and np.quantile(_reshuffled(diff, len(diff)), SWAP_TAIL) > 0)
 
 
-def proven_growth(eq: np.ndarray, admitted: int) -> float:
-    """Low end of the likely yearly growth, stricter the more strategies have been let in. Above 0 = proven."""
+def proven_growth(eq: np.ndarray, steady: np.ndarray, admitted: int, nth_check: int) -> float:
+    """Low end of the likely yearly growth, or of the lead over `steady`, whichever is lower. Above 0 = proven.
+
+    steady is an account that always held the strategy's own average size, so a rising market alone can't pass.
+    The 2.5% error allowance is shared between strategies let in and between yearly checks (1/2, 1/6, 1/12, ...).
+    """
+    tail = 0.025 / max(admitted, 1) / (nth_check * (nth_check + 1))
     r = np.diff(np.log(eq))
-    return float(np.exp(np.quantile(_reshuffled(r, len(r)), 0.025 / max(admitted, 1)) * 252 / len(r)) - 1)
+    lead = r - np.diff(np.log(steady))
+    low = min(np.quantile(_reshuffled(x, len(x), runs=20000), tail) for x in (r, lead))
+    return float(np.exp(low * 252 / len(r)) - 1)

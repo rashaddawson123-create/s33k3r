@@ -83,7 +83,8 @@ def screen(path: Path, d: dict) -> dict:
     return r
 
 
-def exam(path: Path, d: dict, name: str, plain: str, source: str) -> dict:
+def exam(path: Path, d: dict, name: str, plain: str, source: str, source_data_to: str) -> dict:
+    """source_data_to: the last month (YYYY-MM) of prices the idea's authors had seen."""
     reg, fn, key = read(), engine.load_idea(path), Path(path).stem
     h = engine.file_hash(path)
     if not re.fullmatch(r"[a-z][a-z0-9_]*", key):
@@ -94,12 +95,12 @@ def exam(path: Path, d: dict, name: str, plain: str, source: str) -> dict:
         raise LabError(f"{key} hasn't passed the screen with this exact code")
     if exams_left(reg) <= 0:
         raise LabError(f"all {gate.EXAMS_PER_YEAR} exams for the last 365 days are used")
-    engine.check_no_lookahead(fn, d)
-    r = gate.exam(d, engine.weights(fn, d), {i["id"]: _weights(i, d) for i in running(reg)})
+    r = gate.exam(d, engine.weights(fn, d), {i["id"]: _weights(i, d) for i in reg["ideas"] if i["after"]})
     (folder() / "ideas").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, folder() / "ideas" / f"{key}.py")
     on = r["passed"] or key == STARTER
     idea = join({"id": key, "name": name, "plain": plain, "source": source, "hash": h,
+                 "source_data_to": source_data_to,
                  "examined_at": _now().isoformat(), "exam": r}, str(d["BTC"].index[-1].date()) if on else None)
     _note(reg, r["through"], f"{name} {'joined the bot' if on else 'failed its test, so the bot ignores it'}.")
     reg["ideas"].append(idea)
@@ -202,11 +203,13 @@ def _self_correct(reg: dict, d: dict) -> list[str]:
             if k > 0 and k % gate.HALF == 0 and len(fn.settings) > 1 and _recalibrate(i, fn, d, close, bar, reg, notes):
                 w, bal = _own(i, d)
             if k > 0 and k % gate.YEAR == 0 and i["status"] == "running" and not i["proven"]:
-                g = gate.proven_growth(eq, admitted)
+                own = w.iloc[:k + 1]
+                steady = engine.simulate(close.loc[own.index].to_numpy(), np.tile(own.mean().to_numpy(), (k + 1, 1)))
+                g = gate.proven_growth(eq, steady, admitted, k // gate.YEAR)
                 if g > 0:
                     i["proven"] = True
-                    notes.append(_note(reg, bar, f"{i['name']} is proven on paper: even the low end of its likely "
-                                                 f"growth is {g:+.1%} a year."))
+                    notes.append(_note(reg, bar, f"{i['name']} is proven on paper: it grew, and beat holding a "
+                                                 "steady amount, by more than luck explains."))
     return notes
 
 

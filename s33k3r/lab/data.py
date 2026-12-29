@@ -34,10 +34,11 @@ def _page(http: httpx.Client, params: dict, url: str = URL) -> list:
     for attempt in range(RETRIES):
         try:
             r = http.get(url, params=params)
-            if r.status_code != 429 and r.status_code < 500:
-                r.raise_for_status()
+            if r.status_code == 200:
                 return r.json()
-        except httpx.TransportError:
+            if r.status_code != 429 and r.status_code < 500:
+                raise BadData(f"the price feed refused the request (error {r.status_code})")
+        except (httpx.TransportError, json.JSONDecodeError):
             pass
         time.sleep(2 ** attempt)
     raise BadData("the price feed isn't answering")
