@@ -221,7 +221,8 @@ function renderLive(){
   const kal = (S.index || {}).avg60;
   $("kalNow").hidden = kal == null;
   $("tgNow").classList.toggle("second", kal != null);
-  setText("tgNowLbl", kal == null ? "Now" : "Live price (bot uses this)");
+  setText("tgNowLbl", kal == null ? "Now" : "Live price");
+  $("tgNowNote").hidden = kal == null;
   if (kal != null){ rollText("tgKal", usd(kal), kal); gapPill("tgKalDist", kal - t.strike); }
   const tm = (t.ind || {}).typical_move;
   if (tm && dist != null){
