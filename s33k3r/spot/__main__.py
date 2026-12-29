@@ -98,6 +98,8 @@ def _journal(a) -> int:
         print(f"\n{s['trades']} trades · win rate {_pct(s['win_rate'])} · avg {avg} · total {s['total_r']:+.2f}R "
               f"({s['pnl']:+,.2f}$) · rules followed {_pct(s['rule_followed_pct'])}")
         print(f"Profitable trades with the rules followed: {s['profitable_rule_followed']} / {s['goal']}")
+        if s["late"]:
+            print(f"Not counted: {s['late']} older bot tickets at late prices, before the price fix.")
     return 0
 
 

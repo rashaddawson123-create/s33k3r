@@ -24,6 +24,8 @@
 .tix b{color:var(--bright)}
 .how{color:var(--text2);font-size:13px;line-height:1.6;margin:0}
 .how li{margin:2px 0}
+.recnum{margin:0 0 10px;color:var(--text2)}
+.recnum b{font:600 30px var(--mono);color:var(--bright)}
 </style>
 </head>
 <body>
@@ -70,6 +72,14 @@
       <span class="note" id="takeMsg">Records the ticket. Nothing is sent to Kalshi. Hold it to settlement.</span>
     </div>
     <div class="lockbar" id="lockbar" hidden></div>
+  </section>
+
+  <!-- 1b. recording + progress to the edge check -->
+  <section class="card" aria-label="Recording progress">
+    <div class="title-row"><h2>Recording <span class="tag off" id="recTag">…</span></h2><span class="note" id="recAlerts"></span></div>
+    <div class="recnum"><b id="recCount">—</b> <span id="recOf"></span></div>
+    <div class="meter" id="recMeter" role="progressbar" aria-label="Usable markets recorded" aria-valuemin="0"><i style="width:0"></i></div>
+    <p class="note" id="recNote" style="margin:10px 0 0"></p>
   </section>
 
   <!-- 2. pillars -->
@@ -129,7 +139,7 @@
 
   <!-- 5. stats -->
   <section class="card" aria-label="Progress and stats">
-    <div class="title-row"><h2>Progress &amp; stats</h2><span class="note">From every row in the paper journal (Kalshi and spot)</span></div>
+    <div class="title-row"><h2>Progress &amp; stats</h2><span class="note">From the paper journal (Kalshi and spot)</span></div>
     <div id="stats"><div class="empty">No trades logged yet.</div></div>
   </section>
 
@@ -347,8 +357,8 @@ function drawJournal(rows) { Journal.rows(rows); }
 async function loadAlerts() {
   try {
     const a = await (await fetch("/api/kalshi/alerts")).json();
-    $("alertState").innerHTML = a.on ? `Phone alerts <b>ON</b> (ntfy topic <span class="mono">${esc(a.topic)}</span>): one alert per window, only at 4/4, live data only.`
-      : `Phone alerts off. To get a notification only when a window hits 4/4, run <span class="mono">python -m s33k3r.kalshi15 alerts --setup</span> in Terminal.`;
+    $("alertState").innerHTML = a.on ? `Phone alerts <b>ON</b> (ntfy topic <span class="mono">${esc(a.topic)}</span>): when recording stops${a.buys ? ", and at 4/4 (once per window, live data only)" : " only"}.`
+      : `Phone alerts off. To get one when recording stops, even if the laptop dies, run <span class="mono">python -m s33k3r.kalshi15 alerts --setup</span> in Terminal.`;
     $("alertTest").hidden = !a.on;
   } catch (e) { $("alertState").textContent = ""; }
 }
@@ -468,6 +478,21 @@ function drawAuto(d) {
   if (autoSeen !== null && key !== autoSeen) { Journal.load(); loadTrack(); drawTicket(d.ticket); }
   autoSeen = key;
 }
+const clock = ts => new Date(ts * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"});
+function drawRecording(d) {
+  $("recTag").textContent = d.recording ? "LIVE" : "STOPPED"; $("recTag").className = "tag " + (d.recording ? "yes" : "no");
+  $("recCount").textContent = d.usable; $("recOf").textContent = `of ${d.goal} markets`;
+  $("recMeter").firstElementChild.style.width = Math.min(100, d.usable / d.goal * 100) + "%";
+  $("recMeter").setAttribute("aria-valuemax", d.goal); $("recMeter").setAttribute("aria-valuenow", Math.min(d.usable, d.goal));
+  const days = d.days_left, pace = days == null ? "" : days < 1 ? " Less than a day to go at that pace." : ` About ${Math.ceil(days)} day${Math.ceil(days) > 1 ? "s" : ""} to go at that pace.`;
+  $("recNote").textContent = (d.recording ? "" : `${d.last_saved ? `Last price saved ${clock(d.last_saved)}.` : "No order book prices saved yet."} Double-click Start S33K3R v2 on the Desktop. `)
+    + (d.left ? `${d.last_24h} added in the last 24 hours.${pace}` : "Enough recorded for the edge check. Reaching the count doesn't mean there's an edge.");
+  $("recAlerts").textContent = d.alerts_on ? "Phone alert if it stops: ON" : "Phone alert if it stops: off";
+}
+async function loadRecording() {
+  try { const r = await fetch("/api/kalshi/recording"); if (!r.ok) throw 0; drawRecording(await r.json()); }
+  catch (e) { $("recTag").textContent = "UNKNOWN"; $("recTag").className = "tag off"; $("recNote").textContent = "The dashboard server isn't answering. Is it still running in Terminal?"; }
+}
 async function loadAuto() {
   try { drawAuto(await (await fetch("/api/kalshi/auto")).json()); }
   catch (e) { $("autoState").textContent = "The dashboard server isn't answering. Is it still running in Terminal?"; }
@@ -558,6 +583,7 @@ $("settleForm").addEventListener("submit", async ev => {
   setSource(c.sim);
   await Journal.load();
   loadCalib(); setInterval(loadCalib, 120000); loadBacktest(); loadAlerts(); loadTrack(); loadAuto(); setInterval(loadAuto, 5000);
+  loadRecording(); setInterval(loadRecording, 15000);
   run();
 })();
 </script>

@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException
 
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, auto, calibration, data, golive, market, news, paper, research, settings
+from . import alerts, assets, auto, calibration, data, golive, market, news, paper, recording, research, settings
 from .verdict import KVerdict, evaluate
 
 CHART_BARS = 90           # 1-minute candles on the chart (this window and the ones before it)
@@ -62,11 +62,22 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
                 trader.order, trader.message = None, f"Error, retrying: {e}"
             await asyncio.sleep(auto.LOOP_SECS)
 
+    watchdog, counter = recording.Watchdog(), recording.Counter()
+
+    async def recording_loop():
+        while True:
+            try:
+                await watchdog.step()
+            except Exception:  # noqa: BLE001  never let the loop die; the next pass tries again
+                pass
+            await asyncio.sleep(recording.STEP_SECS)
+
     def start_background():
         loop = asyncio.get_running_loop()
         app.state.k15_task = loop.create_task(background())
         if not sim_default:                                  # the auto trader only ever works on live data
             app.state.k15_auto_task = loop.create_task(auto_loop())
+            app.state.k15_recording_task = loop.create_task(recording_loop())
 
     app.router.on_startup.append(start_background)
 
@@ -129,6 +140,10 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
         await trader.step()
         return auto_json()
 
+    @app.get("/api/kalshi/recording")
+    def kalshi_recording():
+        return recording.status(counter)
+
     @app.get("/api/kalshi/track")
     def kalshi_track():
         from . import track
@@ -137,7 +152,7 @@ def register(app: FastAPI, sim_default: bool, account_json, journal_json) -> Non
     @app.get("/api/kalshi/alerts")
     def kalshi_alerts():
         s = alerts.settings()
-        return {"on": s["on"], "topic": s["topic"], "server": s["server"]}
+        return {"on": s["on"], "buys": s["buys"], "topic": s["topic"], "server": s["server"]}
 
     @app.post("/api/kalshi/alerts/test")
     async def kalshi_alerts_test():
