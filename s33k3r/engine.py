@@ -259,6 +259,14 @@ class Engine:
         xs = [p for t, p in self.index if a <= t < b]
         return statistics.fmean(xs) if len(xs) >= min_pts else None
 
+    def _kalshi_now(self, now: float) -> float | None:
+        """The NOW price Kalshi's site shows: the index averaged over its newest 60 seconds. Display only.
+        None unless the index is fresh and nearly complete, so the page never shows a made-up match."""
+        if not self._index_fresh(now):
+            return None
+        last = self.index[-1][0]
+        return self._index_avg(last - 60 + 1e-6, last + 1e-6, 50)
+
     async def _resolve_strike(self, m: dict) -> None:
         if m["floor_strike"]:
             self.strike, self.strike_source = m["floor_strike"], "kalshi"
@@ -728,7 +736,8 @@ class Engine:
             "index": {"id": config.SYMBOLS.get("cf_index"), "status": self.index_status,
                       "saved": self.store.index_rows(),
                       "value": self.index[-1][1] if self.index else None,
-                      "age": now - self.index[-1][0] if self.index else None},
+                      "age": now - self.index[-1][0] if self.index else None,
+                      "avg60": self._kalshi_now(now)},
             "kalshi_age": now - self.kalshi_ts if self.kalshi_ts else None,
             "errors": self.errors,
             "book": self.book if (self.book and time.time() - self.book_ts < 30) else None,

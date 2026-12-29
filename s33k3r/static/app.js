@@ -214,8 +214,15 @@ function renderLive(){
   if ($("chartEmpty") && t.btc != null) $("chartEmpty").hidden = true;
   rollText("tgNow", usd(t.btc), t.btc);
   const dist = t.btc != null ? t.btc - t.strike : null;
-  setText("tgDist", dist == null ? "–" : (dist >= 0 ? "▲ " : "▼ ") + usd(Math.abs(dist)).replace("$", "$") + (dist >= 0 ? " above" : " below"),
-    "pill mono " + (dist == null ? "flat" : dist >= 0 ? "up" : "down"));
+  const gapPill = (id, d) => setText(id, d == null ? "–" : (d >= 0 ? "▲ " : "▼ ") + usd(Math.abs(d)) + (d >= 0 ? " above" : " below"),
+    "pill mono " + (d == null ? "flat" : d >= 0 ? "up" : "down"));
+  gapPill("tgDist", dist);
+  // Kalshi's site shows the 60-second average, not the live price: show both, so the two screens can be compared
+  const kal = (S.index || {}).avg60;
+  $("kalNow").hidden = kal == null;
+  $("tgNow").classList.toggle("second", kal != null);
+  setText("tgNowLbl", kal == null ? "Now" : "Live price (bot uses this)");
+  if (kal != null){ rollText("tgKal", usd(kal), kal); gapPill("tgKalDist", kal - t.strike); }
   const tm = (t.ind || {}).typical_move;
   if (tm && dist != null){
     setText("railLo", "−" + usd(tm)); setText("railHi", "+" + usd(tm));

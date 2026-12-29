@@ -59,3 +59,19 @@ def test_markets_page_reads_few_coins_at_once():
         await asyncio.gather(*(mk.one(c) for c in config.COINS))
     asyncio.run(go())
     assert most == markets.AT_ONCE
+
+
+def test_now_on_kalshi_is_the_newest_60_second_average(eng):
+    now = time.time()
+    last = int(now) - 3
+    eng.index.extend((float(last - 99 + i), 1000.0 + i) for i in range(100))          # one a second, rising
+    assert eng.state()["index"]["avg60"] == pytest.approx(sum(1000.0 + i for i in range(40, 100)) / 60)
+
+
+def test_now_on_kalshi_is_hidden_when_brti_is_old_or_patchy(eng):
+    now = time.time()
+    eng.index.extend((now - 100 + i, 1000.0) for i in range(80))                      # stopped 20 seconds ago
+    assert eng.state()["index"]["avg60"] is None
+    eng.index.clear()
+    eng.index.extend((now - 60 + 2 * i, 1000.0) for i in range(30))                   # half the seconds missing
+    assert eng.state()["index"]["avg60"] is None

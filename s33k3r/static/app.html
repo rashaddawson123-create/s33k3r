@@ -63,7 +63,13 @@
       <div class="big mono" id="tgTarget">–</div>
     </div>
     <div class="cell">
-      <div class="eyebrow">Now</div>
+      <div id="kalNow" class="kalnow" title="Bitcoin's average price over the last 60 seconds. Kalshi shows this as NOW and settles on it. The two screens can be a few seconds apart." hidden>
+        <div class="eyebrow">Now on Kalshi</div>
+        <div class="val mono" id="tgKal">–</div>
+        <span class="pill flat mono" id="tgKalDist">–</span>
+        <div class="tlabel">Average of the last 60 seconds. Compare this one with Kalshi's screen.</div>
+      </div>
+      <div class="eyebrow" id="tgNowLbl" title="Bitcoin's price this second. The bot's odds use this one.">Now</div>
       <div class="val mono" id="tgNow">–</div>
       <span class="pill flat mono" id="tgDist">–</span>
     </div>
