@@ -26,6 +26,7 @@ def load_idea(path: Path):
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     m.weights.settings = getattr(m, "SETTINGS", [{}])
+    m.weights.needs = list(getattr(m, "NEEDS", []))   # extra feeds, by their name in data.FEEDS
     m.weights.losing_side = str(getattr(m, "LOSING_SIDE", "")).strip()
     return m.weights
 

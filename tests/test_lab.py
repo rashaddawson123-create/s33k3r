@@ -297,3 +297,32 @@ def test_page_shows_live_results_and_escapes_text(lab):
     out = page.build(d)
     assert "Paper results since" in out and "<b>Trend" not in out and "&lt;b&gt;Trend" in out
     assert "__" not in out.split("<script>")[0].split("</style>")[1]
+
+
+def test_premium_fills_days_the_monthly_files_lack(monkeypatch):
+    hour = 3_600_000
+    day = lambda t, v: [(int(pd.Timestamp(t).timestamp() * 1000) + h * hour, v) for h in range(24)]  # noqa: E731
+
+    def files(http, kind, name):
+        if kind == "daily":
+            return day(name, 0.002)
+        if name == "2020-03":
+            return []                       # the current month has no monthly file yet
+        return [r for t in pd.date_range(name, periods=pd.Period(name).days_in_month)
+                if str(t.date()) != "2020-01-10" for r in day(t, 0.001)]
+    monkeypatch.setattr(data, "_premium_file", files)
+    p = data.premium(pd.Timestamp("2020-03-05 22:00"))
+    assert p.index[-1] == pd.Timestamp("2020-03-05") and not p.loc["2020-01-31":].isna().any()
+    assert p["2020-01-31"] == pytest.approx((29 * .001 + .002) / 30)   # Jan 1 to 30, Jan 10 from its daily file
+    assert p["2020-03-05"] == pytest.approx((26 * .001 + 4 * .002) / 30)
+
+
+def test_a_feed_with_a_gap_is_refused(monkeypatch):
+    d = bars(100)
+    x = pd.Series(0.001, d["BTC"].index)
+    x.iloc[:20] = np.nan                    # before the feed began: fine
+    monkeypatch.setitem(data.FEEDS, "premium", ("BTC", lambda now: x))
+    assert "premium" in data.add_feeds(d, ["premium"], None)["BTC"]
+    x.iloc[50] = np.nan
+    with pytest.raises(data.BadData, match="premium feed is missing"):
+        data.add_feeds(d, ["premium"], None)

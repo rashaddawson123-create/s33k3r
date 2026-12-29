@@ -18,10 +18,20 @@ import pandas as pd
 from . import data, engine, page, store
 
 
+def _now() -> pd.Timestamp:
+    return pd.Timestamp.now("UTC").tz_localize(None)
+
+
+def _load(*ideas: Path) -> dict:
+    """Prices, plus the extra feeds that the running strategies and these files need."""
+    names = store.feeds(store.read()).union(*(engine.load_idea(f).needs for f in ideas))
+    return data.add_feeds(data.load(), names, _now())
+
+
 def _update() -> dict:
-    now = pd.Timestamp.now("UTC").tz_localize(None)
+    now = _now()
     try:
-        d = data.load()
+        d = _load()
         since = min((i["after"] for i in store.read()["ideas"] if i["after"]), default=str(d["BTC"].index[-1].date()))
         data.check(d, now, since, data.second_source(d["BTC"].index[-1]))
     except data.BadData as err:
@@ -59,18 +69,18 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(_update(), indent=1))
         elif a.cmd == "page":
             a.file.parent.mkdir(parents=True, exist_ok=True)
-            a.file.write_text(page.build(data.load()))
+            a.file.write_text(page.build(_load()))
         elif a.cmd == "screen":
-            d = data.load()
+            d = _load(*a.file)
             for f in a.file:
                 try:
                     print(f.stem, json.dumps(store.screen(f, d), indent=1))
                 except engine.IdeaError as err:
                     print(f"{f.stem} rejected: {err}")
         else:
-            print(json.dumps(store.exam(a.file, data.load(), a.name, a.plain, a.source,
+            print(json.dumps(store.exam(a.file, _load(a.file), a.name, a.plain, a.source,
                                         a.source_data_to), indent=1))
-    except (store.LabError, engine.IdeaError) as err:
+    except (store.LabError, engine.IdeaError, data.BadData) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 1
     return 0

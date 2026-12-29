@@ -68,6 +68,11 @@ def _note(reg: dict, bar: str, text: str) -> str:
     return text
 
 
+def feeds(reg: dict) -> set[str]:
+    """Extra feeds that the strategies which got in depend on."""
+    return {f for i in reg["ideas"] if i["after"] for f in i.get("needs", [])}
+
+
 def exams_left(reg: dict, now: datetime | None = None) -> int:
     since = (now or _now()) - timedelta(days=365)
     return gate.EXAMS_PER_YEAR - sum(datetime.fromisoformat(i["examined_at"]) > since for i in reg["ideas"])
@@ -104,7 +109,7 @@ def exam(path: Path, d: dict, name: str, plain: str, source: str, source_data_to
     shutil.copyfile(path, folder() / "ideas" / f"{key}.py")
     on = r["passed"] or key == STARTER
     idea = join({"id": key, "name": name, "plain": plain, "source": source, "hash": h,
-                 "source_data_to": source_data_to,
+                 "source_data_to": source_data_to, "needs": fn.needs,
                  "examined_at": _now().isoformat(), "exam": r}, str(d["BTC"].index[-1].date()) if on else None)
     _note(reg, r["through"], f"{name} {'joined the bot' if on else 'failed its test, so the bot ignores it'}.")
     reg["ideas"].append(idea)
