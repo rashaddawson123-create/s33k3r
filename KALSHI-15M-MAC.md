@@ -244,7 +244,7 @@ The **Paper vs backtest** panel compares your paper tickets with what the backte
 your win rate falls well below it. It also shows the gate: **profitable paper trades with the rules followed,
 out of 100**. Real orders stay off. From Terminal: `python -m s33k3r.kalshi15 track`.
 
-## Phone alerts (only at 4/4)
+## Phone alerts (recording stopped, and 4/4)
 
 Alerts use **ntfy**, a free app with no account.
 
@@ -261,8 +261,18 @@ Alerts use **ntfy**, a free app with no account.
 3. In the ntfy app, tap **+**, type that topic name and tap **Subscribe**.
 4. Test it: `python -m s33k3r.kalshi15 alerts --test`. Your phone should buzz.
 
-From then on you get one notification per window, only when all 4 pillars pass on live data, while the
-dashboard is open. To get alerts without keeping the browser open, run this instead of `serve`:
+From then on you get two kinds:
+
+- **Recording stopped.** If the laptop dies, sleeps, goes offline, or you close v2, your phone hears about it 10 to 20
+  minutes later. This works with the laptop off: v2 leaves a message with ntfy that is due in 20 minutes and keeps
+  pushing it back while prices are being saved. When nobody pushes it back, ntfy sends it. If only the recorder stops,
+  v2 tells you itself in about 4 minutes. You also get a quiet message when recording is back. Closing v2 on purpose
+  sets it off too: run `alerts --off` first if you don't want that. It needs v2 running with live data (`serve`, not
+  `--sim`). It stays quiet while Kalshi itself has no market open.
+- **4/4.** One per window, only when all 4 pillars pass on live data, while the dashboard is open. To skip these and
+  only hear about the recording, use `alerts --setup --recording-only`.
+
+To get 4/4 alerts without keeping the browser open, run this instead of `serve`:
 
 ```bash
 python -m s33k3r.kalshi15 watch

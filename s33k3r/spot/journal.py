@@ -12,7 +12,7 @@ source: "manual"      typed in by hand (spot results, or anything logged from th
         "brti-book"   a ticket the auto paper trader opened and settled itself (kalshi15/auto.py), at order book
                       prices: no emotion, no pillar score
         "brti-auto"   the same from before the price fix, when entries used late prices. Kept, but left out of the
-                      bot's results and the count toward 100
+                      stats, the bot's results and the count toward 100
 
 Rows are never edited except to add those notes. A typed-in row can be deleted (with a reason, kept in
 journal_deleted.csv); a row logged from a Kalshi ticket can't, and nothing can be deleted to get out of
@@ -198,8 +198,11 @@ def annotate(index: int, date_time: str, emotion: int, lesson: str, rule_followe
 
 
 def stats(rs: list[dict] | None = None, path: Path | None = None) -> dict:
-    """Win rate, average R and progress toward GOAL_PROFITABLE, overall and per mode (Kalshi / spot)."""
+    """Win rate, average R and progress toward GOAL_PROFITABLE, overall and per mode (Kalshi / spot).
+    The auto trader's tickets from before the price fix are left out of every number: only `late` counts them."""
     rs = rows(path) if rs is None else rs
+    late = sum(x["source"] == LATE_SOURCE for x in rs)
+    rs = [x for x in rs if x["source"] != LATE_SOURCE]
 
     def block(xs: list[dict]) -> dict:
         r = [float(x["r_multiple"]) for x in xs]
@@ -220,8 +223,8 @@ def stats(rs: list[dict] | None = None, path: Path | None = None) -> dict:
                 "avg_emotion": sum(emo) / len(emo) if emo else None, "worst_streak": worst}
 
     out = block(rs)
-    good = sum(1 for x in rs if float(x["r_multiple"]) > 0 and x["rule_followed"] == "Y" and x["source"] != LATE_SOURCE)
-    out.update(profitable_rule_followed=good, goal=GOAL_PROFITABLE, goal_pct=min(good / GOAL_PROFITABLE, 1.0),
+    good = sum(1 for x in rs if float(x["r_multiple"]) > 0 and x["rule_followed"] == "Y")
+    out.update(late=late, profitable_rule_followed=good, goal=GOAL_PROFITABLE, goal_pct=min(good / GOAL_PROFITABLE, 1.0),
                notes_to_add=sum(1 for x in rs if not str(x["emotion"]).strip() and x["source"] not in BOT_SOURCES),
                kalshi=block([x for x in rs if x["direction"] in ("yes", "no")]),
                spot=block([x for x in rs if x["direction"] in ("long", "short")]))

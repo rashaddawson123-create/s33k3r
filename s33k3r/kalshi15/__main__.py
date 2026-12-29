@@ -12,7 +12,7 @@
     python -m s33k3r.kalshi15 accuracy [--since 2018]                  # multi-year accuracy, by bull/bear/crash
     python -m s33k3r.kalshi15 track                                    # paper tickets vs the backtest
     python -m s33k3r.kalshi15 settings [--engine-weight 0.5] [--min-edge 3]     # engine vs Kalshi blend, edge rule
-    python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts on 4/4 only (ntfy)
+    python -m s33k3r.kalshi15 alerts --setup | --test | --off          # phone alerts: recording stopped, and 4/4 (ntfy)
     python -m s33k3r.kalshi15 watch                                    # check every 20s without the browser
     python -m s33k3r.kalshi15 serve [--port 8000] [--sim] [--auto]     # dashboard; --auto = v2 paper trades by itself
     python -m s33k3r.kalshi15 auto [--off]                             # the auto paper trader's results
@@ -30,7 +30,7 @@ from ..spot import __main__ as spot_cli
 from ..spot import data as spot_data
 from ..spot import journal
 from ..spot.risk import RiskRuleError
-from . import alerts, assets, auto, calibration, card, data, golive, market, news, paper, research, settings
+from . import alerts, assets, auto, calibration, card, data, golive, market, news, paper, recording, research, settings
 from .verdict import KVerdict, evaluate
 
 
@@ -206,9 +206,13 @@ def _backtest(a) -> int:
 
 
 def _alerts(a) -> int:
+    if a.setup or a.topic or a.off:
+        if not asyncio.run(recording.cancel()):          # held under the current topic, so before anything changes
+            print("Couldn't reach ntfy to take back the pending check-in: ignore one \"may have stopped\" alert in the "
+                  "next 20 minutes.")
     if a.setup or a.topic:
-        s = alerts.setup(a.topic, a.server)
-        print(f"Alerts on. Your private topic: {s['topic']}\n\n"
+        s = alerts.setup(a.topic, a.server, buys=not a.recording_only)
+        print(f"Alerts on, {'only when recording stops' if a.recording_only else 'when recording stops and at 4/4'}. Your private topic: {s['topic']}\n\n"
               "On your phone:\n  1. Install the free 'ntfy' app (App Store or Google Play).\n"
               f"  2. Tap + (Subscribe to topic), type  {s['topic']}  and tap Subscribe.\n"
               "  3. Back here, run:  python -m s33k3r.kalshi15 alerts --test\n\n"
@@ -220,13 +224,13 @@ def _alerts(a) -> int:
         s = alerts.settings()
         if not s["topic"]:
             raise RiskRuleError("alerts aren't set up yet: run  python -m s33k3r.kalshi15 alerts --setup")
-        ok = asyncio.run(alerts.send("S33K3R test", "Test alert: if you can read this, 4/4 alerts will reach you. "
+        ok = asyncio.run(alerts.send("S33K3R test", "Test alert: if you can read this, alerts will reach you. "
                                      "Paper only.", priority="default", tags="white_check_mark"))
         print("Test alert sent. Check your phone." if ok else "ntfy refused the message. Check the topic name.")
         return 0 if ok else 1
     else:
         s = alerts.settings()
-        print(f"Alerts {'ON' if s['on'] else 'OFF'}" + (f" · topic {s['topic']} on {s['server']}" if s["topic"] else
+        print(f"Alerts {'OFF' if not s['on'] else 'ON' if s['buys'] else 'ON (recording only)'}" + (f" · topic {s['topic']} on {s['server']}" if s["topic"] else
                                                        " · not set up (run with --setup)"))
     return 0
 
@@ -385,11 +389,12 @@ def main(argv: list[str] | None = None) -> int:
     se = sub.add_parser("settings", help="engine vs Kalshi-price blend and the minimum edge")
     se.add_argument("--engine-weight", type=float, help="0 < w ≤ 1; 1 = engine only (default)")
     se.add_argument("--min-edge", type=float, help="cents after fees, 1–10 (default 3)")
-    al = sub.add_parser("alerts", help="phone alerts on 4/4 only (free ntfy app)")
+    al = sub.add_parser("alerts", help="phone alerts when recording stops, and at 4/4 (free ntfy app)")
     al.add_argument("--setup", action="store_true", help="make a private topic name and turn alerts on")
     al.add_argument("--topic", help="use this topic name instead of a random one")
     al.add_argument("--server", help=f"ntfy server (default {alerts.DEFAULT_SERVER})")
     al.add_argument("--test", action="store_true", help="send a test notification")
+    al.add_argument("--recording-only", action="store_true", help="with --setup: alert when recording stops, not at 4/4")
     al.add_argument("--off", action="store_true", help="stop sending alerts")
     wt = sub.add_parser("watch", help="keep checking without the browser; alert on 4/4; auto-log tickets")
     wt.add_argument("--news-clear", action="store_true", help=argparse.SUPPRESS)

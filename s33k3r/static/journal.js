@@ -115,6 +115,7 @@
       </div>
       <div class="levels" style="margin-top:10px">${line("Kalshi 15m", s.kalshi)}${line("Spot", s.spot)}
         <div class="kv"><span>Total</span><span class="mono">${rr(s.total_r)} · ${s.pnl < 0 ? "−" : "+"}${usd(Math.abs(s.pnl))}</span></div></div>
+      ${s.late ? `<p class="note" style="margin-top:10px">Not counted here: ${s.late} older bot tickets that used late prices, from before the price fix. They stay in the journal below.</p>` : ""}
       ${s.notes_to_add ? `<div class="err" style="margin-top:10px">${s.notes_to_add} auto-logged ticket(s) need your emotion and lesson: press <b>Add notes</b> in the journal.</div>` : ""}`;
   }
 
