@@ -71,8 +71,18 @@ def test_counter_goal_pace_and_late_backfill(store):
     assert c.count(NOW + 60)["usable"] == 0                     # no BRTI for it yet
     store.add_index([(NOW - 900 + i, 100_000.0) for i in range(900)])         # a restarted recorder fills in the last hour
     d = c.count(NOW + 120)
-    assert (d["usable"], d["left"], d["last_24h"], d["days_left"]) == (1, 299, 1, 299)
+    assert (d["usable"], d["left"], d["last_24h"], d["days_left"]) == (1, 299, 1, None)
     assert c.count(NOW + 90_000)["last_24h"] == 0
+
+
+def test_pace_on_the_first_day_uses_the_hours_so_far(store):
+    store.add_index([(NOW - 3600 + i, 100_000.0) for i in range(3600)])
+    for k in range(4):                                          # one hour in, nothing missed: 96 a day
+        op = NOW - 3600 + k * 900
+        store.db.execute("INSERT INTO windows (ticker, open_ts, close_ts, strike, result) VALUES (?,?,?,100000,'yes')", [f"W{k}", op, op + 900])
+        tick(store, op + 500, f"W{k}")
+    store.db.commit()
+    assert recording.Counter().count(NOW)["days_left"] == pytest.approx(296 / 96)
 
 
 def test_counter_without_recordings(tmp_path):

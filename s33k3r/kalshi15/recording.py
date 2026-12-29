@@ -35,6 +35,7 @@ RETRY_SECS = 60
 STEP_SECS = 30
 RECHECK_SECS = 7200         # a restarted recorder can still fill in up to an hour of BRTI for a finished market
 COUNT_TTL = 20
+MIN_FOR_PACE = 4            # markets before "days to go" is shown
 SEQUENCE = "s33k3r-recording"
 
 
@@ -96,7 +97,7 @@ class Counter:
             return out
 
     def _count(self, now: float) -> dict:
-        usable, day = 0, 0
+        usable, day, start = 0, 0, now
         db = _open(self.db_path)
         if db:
             try:
@@ -111,6 +112,7 @@ class Counter:
                             self.done[ticker] = ok
                     usable += ok
                     day += ok and now - close_ts <= 86400
+                    start = min(start, close_ts - 900) if ok else start
             except sqlite3.Error:                      # no recordings yet, or busy: the next look tries again
                 if self.cached:
                     return self.cached[1]
@@ -118,8 +120,9 @@ class Counter:
             finally:
                 db.close()
         left = max(0, GOAL - usable)
+        per_day = day / min(1.0, max(now - start, 900) / 86400)      # the first day is judged on the hours it has had
         return {"usable": usable, "goal": GOAL, "left": left, "last_24h": day,
-                "days_left": left / day if left and day else None}
+                "days_left": left / per_day if left and day >= MIN_FOR_PACE else None}
 
 
 # ------------------------------------------------------------------------------------- phone alert
