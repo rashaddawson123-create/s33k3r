@@ -98,3 +98,25 @@ def test_grade_a_by_edge_ignores_agreement_bonus():
     a = cl.grade_a_by_edge("early_blend")
     assert a["calls"] == 1 and a["right"] == 1                 # only the genuine edge-A call counts
     assert cl.summary("early_blend")["by_grade"]["A"]["calls"] == 2   # stored grade (with agree) counts both
+
+
+def test_summary_leaves_out_calls_made_at_late_prices(tmp_path):
+    from s33k3r.store import Store
+    s = Store(tmp_path / "r.db")
+    log = CallLog(s.db)
+
+    def call(ticker, at, side="YES", strategy="math"):
+        log.add(ticker, at + 900, side, {"yes_ask": 0.5, "no_ask": 0.5, "p_fair": 0.6, "edge_yes": 0.1, "edge_no": 0.1}, strategy=strategy)
+        s.db.execute("UPDATE calls SET opened_ts=? WHERE ticker=? AND strategy=?", [at, ticker, strategy])
+        log.settle(ticker, "yes")
+    call("OLD", 100)
+    call("OLD2", 110, strategy="strong_momentum")
+    assert log.summary()["calls"] == 2 and log.summary()["late"] == 0          # nothing recorded yet: nothing to leave out
+    s.db.execute("INSERT INTO ticks (ts, ticker, ind) VALUES (100, 'OLD', '{}')")
+    s.db.execute("INSERT INTO ticks (ts, ticker, ind) VALUES (200, 'NEW', '{\"quotes\": \"book\"}')")
+    call("NEW", 200, "NO")                                                      # no rules_sig, but a real price
+    a, m = log.summary(), log.summary("math")
+    assert (a["calls"], a["right"], a["late"], a["real_since"]) == (1, 0, 2, 200)
+    assert (m["calls"], m["late"], len(m["recent"])) == (1, 1, 1)
+    assert log.summary(since=105)["late"] == 1 and log.summary(since=300)["calls"] == 0
+    assert log.recent_sides("math", 5) == ["YES", "NO"]                         # what the strategies trade on is unchanged
