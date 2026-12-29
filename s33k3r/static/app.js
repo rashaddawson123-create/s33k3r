@@ -807,6 +807,9 @@ async function loadStrategies(){
   await loadReports();
   try { calls = await get("/api/calls"); } catch (e) {}
   const rec = Object.fromEntries(((calls && calls.strategies) || []).map(x => [x.id, x]));
+  const late = (calls && calls.late) || 0;
+  $("stLate").hidden = !late;
+  if (late) $("stLate").textContent = `Live records count calls since ${new Date(calls.real_since * 1000).toLocaleDateString([], {month: "short", day: "numeric"})}, when real order book prices began. ${late.toLocaleString()} older calls at late prices are left out.`;
   const live = Object.fromEntries(((S && S.strategies) || []).map(x => [x.id, x]));
   const on = st.strategies.filter(s => s.active), off = st.strategies.filter(s => !s.active);
   const stateOf = L => L.signal === "YES" ? ["up", "▲ UP now"] : L.signal === "NO" ? ["down", "▼ DOWN now"]

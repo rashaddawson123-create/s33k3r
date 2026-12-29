@@ -11,6 +11,8 @@ import math
 import sqlite3
 import time
 
+from .store import BOOK_TICK
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,6 +47,7 @@ class CallLog:
     def __init__(self, db: sqlite3.Connection, fee_rate: float = 0.07) -> None:
         self.db = db
         self.fee_rate = fee_rate
+        self._real_since: float | None = None
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
         if "grade" not in cols:
@@ -113,8 +116,25 @@ class CallLog:
                                [strategy, n]).fetchall()
         return [r[0] for r in reversed(rows)]
 
+    def real_since(self) -> float:
+        """When this recorder first saved an order book price (0 if it has none). Calls before that were scored at
+        Kalshi's late list prices, which nobody could buy at. Asked of the ticks, not of `rules_sig`: the first day
+        of calls on real prices was made before that mark existed."""
+        if self._real_since is None:
+            try:
+                r = self.db.execute(f"SELECT ts FROM ticks WHERE {BOOK_TICK} ORDER BY rowid LIMIT 1").fetchone()
+            except sqlite3.OperationalError:          # no recorder tables in this database
+                r = None
+            self._real_since = r[0] if r else None
+        return self._real_since or 0.0
+
     def summary(self, strategy: str | None = None, since: float | None = None) -> dict:
-        """How the calls did: right / wrong, average price, result per contract after fees."""
+        """How the calls did: right / wrong, average price, result per contract after fees.
+        Only calls made at real order book prices are scored; `late` says how many older ones were left out."""
+        first = self.real_since()
+        late = self.db.execute("SELECT COUNT(*) FROM calls WHERE result!='' AND opened_ts<? AND opened_ts>=? AND "
+                               "(? IS NULL OR strategy=?)", [first, since or 0, strategy, strategy]).fetchone()[0]
+        since = max(since or 0, first)
         where, args = ["1=1"], []
         if strategy:
             where.append("strategy=?"); args.append(strategy)
@@ -124,7 +144,7 @@ class CallLog:
         done = [dict(r) for r in self.db.execute(f"SELECT * FROM calls WHERE result!='' AND {w} ORDER BY opened_ts", args)]
         open_ = [dict(r) for r in self.db.execute(f"SELECT * FROM calls WHERE result='' AND {w} ORDER BY opened_ts DESC", args)]
         by_grade = {g: _block([c for c in done if c["grade"] == g]) for g in ("A", "B", "C")}
-        return {**_block(done), "by_grade": by_grade,
+        return {**_block(done), "by_grade": by_grade, "late": late, "real_since": first or None,
                 "open": open_, "recent": list(reversed(done[-12:]))}
 
     def streak(self, strategy: str) -> dict:
