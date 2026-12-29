@@ -1,0 +1,229 @@
+@property --turn{syntax:"<angle>";inherits:false;initial-value:0deg}
+/* Everything added on top of the original look: Markets, Charts and Practice pages, second-by-second candles, stars and motion.
+   app.css is the original design. The names below point the added parts at its colours, sizes and corners. */
+:root{--ground:#0B0917;--raise:#1C1832;--bot:var(--accent);--bot-soft:rgba(155,135,255,.16);--up-soft:rgba(66,226,155,.13);--down-soft:rgba(251,113,133,.13);--warn-soft:rgba(246,197,96,.12);
+  --s1:11.5px;--s2:12.5px;--s3:14px;--s4:17px;--s5:22px;--r1:6px;--r3:12px;--pill:8px;--font:var(--sans)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.warn{color:var(--warn)!important}
+.phead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+code{font:500 11.5px var(--mono);padding:1px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--line2)}
+.mc,.cp{background:var(--panel);border:1px solid var(--hair);box-shadow:0 1px 0 rgba(255,255,255,.03) inset}
+.sizebar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 10px}
+.sizebar .seg+.lbl{margin-left:8px}
+.seg button svg{width:20px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.6}
+.tb-grid.four{grid-template-columns:1.6fr 1fr 1fr 1.1fr}.tb-grid.four b,.tb-grid.four>div:first-child b{font-size:14px;color:var(--text);white-space:nowrap}
+.cv{margin:0;font-size:12.5px;line-height:1.45;color:var(--up)}.cv.late{color:var(--warn)}
+.cph .px,.ohlc b,.mt,.mrow b,.mside b,.pnums b,.tline b,.tk b,.cph .chg{font-family:var(--mono)}
+.chartcard #stamp{position:absolute;inset:0;pointer-events:none}
+.stamp{position:absolute;left:42%;top:44%;z-index:4;display:grid;gap:2px;padding:12px 22px;border-radius:12px;background:#14102A;border:2px solid currentColor;font:700 24px/1.15 var(--mono);transform:translateY(-50%) rotate(-3deg);animation:stamp 3.4s cubic-bezier(.2,1.3,.4,1) both}
+.stamp small{font:500 12.5px var(--sans);color:var(--text)}
+@keyframes stamp{0%{opacity:0;transform:translateY(-50%) rotate(-3deg) scale(1.7)}9%,84%{opacity:1;transform:translateY(-50%) rotate(-3deg)}100%{opacity:0;transform:translateY(30%) rotate(-3deg) scale(.5)}}
+.rchip.new{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+.roll{display:inline-flex}.roll>span{display:inline-block}
+.roll .chg{animation:roll .32s cubic-bezier(.2,.8,.2,1) both}
+.roll.rise .chg{--c:var(--up);--y:.45em}.roll.fall .chg{--c:var(--down);--y:-.45em}
+@keyframes roll{from{color:var(--c);transform:translateY(var(--y));opacity:.3}60%{color:var(--c)}}
+/* soft violet light that drifts slowly behind the page */
+body::after{display:block;opacity:1;mask-image:none;inset:-20vh -10vw;background:radial-gradient(46vw 42vh at 20% 10%,rgba(122,92,230,.13),transparent 70%),radial-gradient(38vw 40vh at 86% 34%,rgba(150,90,215,.07),transparent 70%);animation:drift 38s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(7vw,5vh,0) scale(1.12)}}
+button:active:not(:disabled),.btn:active{transform:scale(.97)}
+/* a live call: light runs round the card */
+.card.called::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--turn),transparent 0 62%,#C9B8FF 78%,var(--accent) 86%,transparent 96%);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:turn 5s linear infinite}
+@keyframes turn{to{--turn:360deg}}
+/* line chart on the Practice page */
+.plot{position:relative;height:150px;margin-right:62px}.plot svg{display:block;width:100%;height:100%;overflow:visible}
+.plot .y{position:absolute;left:100%;padding-left:10px;transform:translateY(-50%);color:var(--text3);font:500 11px var(--mono);white-space:nowrap}.plot .y.now{color:var(--text);font-weight:600}
+.plot .msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--text2)}.plot .cur{position:absolute;top:0;bottom:0;width:1px;background:var(--text3);pointer-events:none}
+.plot .tip{position:absolute;top:0;padding:4px 9px;border-radius:6px;background:var(--raise);white-space:nowrap;pointer-events:none}
+
+
+.brand .logo{transition:transform .5s cubic-bezier(.3,1.5,.5,1),box-shadow .4s}
+.brand:hover .logo{transform:rotate(-8deg) scale(1.1);box-shadow:0 0 0 3px rgba(155,135,255,.25),0 0 24px rgba(155,135,255,.6)}
+@media (max-width:1330px){.status>span{font-size:0;gap:4px}.status .age{font-size:var(--s1)}}
+
+/* stars in the top bar: small ones anywhere, big sparkles only in the empty stretch between the menu and the status */
+#stars{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+#stars i{position:absolute;width:var(--w);height:var(--w);margin:calc(var(--w)/-2);opacity:.12;animation:twinkle var(--t) var(--d) ease-in-out infinite}
+#stars .s{border-radius:50%;background:#E9E1FF}
+#stars .b{background:radial-gradient(circle,#fff 0 10%,var(--c) 34%,transparent 72%);clip-path:polygon(50% 0,56% 44%,100% 50%,56% 56%,50% 100%,44% 56%,0 50%,44% 44%)}
+@keyframes twinkle{0%,100%{opacity:.12;transform:scale(.55)}50%{opacity:var(--o);transform:scale(1) rotate(var(--r,0deg))}}
+#stars u{position:absolute;left:0;top:0;width:110px;height:1.5px;border-radius:2px;background:linear-gradient(90deg,transparent,#D9CCFF 85%,#fff);opacity:0;animation:shoot 14s 5s linear infinite}
+@keyframes shoot{0%{opacity:0;transform:translate(var(--x0),-6px) rotate(9deg)}.6%{opacity:.9}6%{opacity:0;transform:translate(var(--x1),62px) rotate(9deg)}100%{opacity:0;transform:translate(var(--x1),62px) rotate(9deg)}}
+
+/* numbers and marks grow in once when a page opens */
+.enter .page.on .mbar i{animation:growY .7s cubic-bezier(.2,.9,.2,1) both;transform-origin:bottom}
+.enter .page.on .mcol:nth-child(n+4) .mbar i{animation-delay:.08s}.enter .page.on .mcol:nth-child(n+8) .mbar i{animation-delay:.16s}
+.enter .page.on .rng i,.enter .page.on .progress i,.enter .page.on .blocks-row u i{animation:growX .7s cubic-bezier(.2,.9,.2,1) both;transform-origin:left}
+.enter .page.on .rng b{animation:pop .5s .25s cubic-bezier(.2,1.6,.4,1) both}
+.enter .page.on .plot svg{animation:reveal .9s cubic-bezier(.4,0,.1,1) both}
+@keyframes growY{from{transform:scaleY(0)}}@keyframes growX{from{transform:scaleX(0)}}@keyframes pop{from{transform:scale(0)}}@keyframes reveal{from{clip-path:inset(-10px 100% -10px 0)}to{clip-path:inset(-10px -10px -10px 0)}}
+
+/* rolling digits keep the look of the number they sit in */
+.takebox b .roll,.sumgrid b .roll{display:inline-flex}.takebox b .roll>span,.sumgrid b .roll>span{display:inline-block}
+.takebox b .roll,.takebox b .roll>span,.sumgrid b .roll,.sumgrid b .roll>span{color:inherit}
+#candlePane{margin-top:10px}
+
+/* ------------------------------------------------ buying pressure */
+.pt{margin:0;font-size:var(--s3);font-weight:600}
+.pnums{display:flex;justify-content:space-between;margin:4px 0 6px}
+.pnums b{font-size:var(--s4);font-weight:660;font-stretch:108%}
+.pbar{--s:50%;position:relative;height:12px;margin-bottom:8px;border-radius:6px;overflow:hidden;background:var(--down)}
+.pbar i{position:absolute;inset:0 auto 0 0;width:var(--s);background:var(--up);border-right:3px solid var(--panel);transition:width .8s cubic-bezier(.3,1.3,.4,1)}
+.pbar u{position:absolute;inset:0;background:linear-gradient(100deg,transparent 40%,rgba(255,255,255,.5) 50%,transparent 60%);transform:translateX(-100%)}
+.pbar.u u{animation:sheen 2.2s ease-in-out infinite}.pbar.d u{animation:sheen 2.2s ease-in-out infinite reverse}
+@keyframes sheen{to{transform:translateX(100%)}}
+.pbar.off{background:var(--raise)}.pbar.off i{background:var(--raise);border-color:var(--line)}
+
+/* ------------------------------------------------ streaks */
+.sdots,.sumgrid .sdots{display:inline-flex;gap:3px}
+#ptDots{margin-top:5px}#ptStreak{white-space:nowrap}
+.sdots i{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;font:700 12px/1 var(--font);animation:pop .4s calc(var(--i)*45ms) cubic-bezier(.2,1.6,.4,1) both}
+.sdots .w{background:var(--up-soft);color:var(--up)}.sdots .l{background:var(--down-soft);color:var(--down)}
+.srow{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:7px 0}
+.srow+.srow{border-top:1px solid var(--line)}
+.srow>span:first-child{color:var(--text2)}.srow b{font-weight:600;grid-row:1;grid-column:2}.srow .sdots{grid-column:1/-1}
+.srow .sdots:empty{display:none}
+
+/* ------------------------------------------------ charts */
+.coinic{display:inline-grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--cc);color:#120C22;font:760 13px/1 var(--font);font-style:normal;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.desk{display:flex;gap:8px;align-items:stretch}
+.tools{display:flex;flex-direction:column;gap:2px;flex:none;width:40px;padding:4px;border-radius:10px;background:var(--panel);align-self:flex-start}
+.card .tools{background:var(--ground)}
+.tools button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:none;color:var(--text2);cursor:pointer}
+.tools button:hover:not(:disabled){background:var(--raise);color:var(--text)}
+.tools button:disabled{opacity:.3;cursor:default}
+.tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools button[aria-pressed=true]{background:var(--bot);color:var(--ground)}
+.tools .ink{height:28px}.tools .ink::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--k)}
+.tools .ink[aria-pressed=true]{background:var(--raise)}.tools .ink[aria-pressed=true]::before{outline:2px solid var(--k);outline-offset:2px}
+.tools hr{width:22px;margin:4px auto;border:0;border-top:1px solid var(--line)}
+@media (min-width:861px) and (max-height:860px){.page[data-page=charts] .tools,.card .tools{display:grid;grid-template-columns:32px 32px;width:74px;align-content:start}.tools hr{grid-column:1/-1;width:56px}.tools .ink{height:32px}}
+.panes,.grid1{flex:1;min-width:0;display:grid;gap:8px}
+.panes.l2,.panes.l4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cp{display:flex;flex-direction:column;min-width:0;padding:10px 8px 6px 14px;border-radius:var(--r3);height:var(--ph,560px)}
+.cp.solo{height:470px;padding:0;border:0;background:none;box-shadow:none}.cp.solo .tfs{display:none}
+.cph{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.coinsel{position:relative;display:flex;align-items:center;gap:8px;border-radius:8px}
+.cp select{appearance:none;min-height:36px;padding:0 20px 0 0;border:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239A90BB' stroke-width='1.6'/%3E%3C/svg%3E") right 4px center no-repeat;color:var(--text);font:620 var(--s3)/1 var(--font);cursor:pointer}
+.cp option{background:var(--panel);font-weight:400}
+.cp.solo .coinsel{display:none}
+.tfs select{padding:0 20px 0 10px;font:560 var(--s2)/1 var(--font);color:var(--text2);border-radius:var(--pill)}
+.tfs select.on{background-color:var(--raise);color:var(--text)}
+.cph .px{font-size:var(--s3);font-weight:640}
+.px.rise{animation:tintUp .7s}.px.fall{animation:tintDn .7s}
+@keyframes tintUp{from{color:var(--up)}}@keyframes tintDn{from{color:var(--down)}}
+.cph .chg{font-size:var(--s1)}
+.tfs button{padding:0 9px}
+.l2 .tfs button,.l4 .tfs button{padding:0 7px;min-height:32px}
+.ohlc{display:flex;gap:4px 12px;overflow:hidden;height:20px;margin-top:4px;color:var(--text3);font-size:var(--s1);white-space:nowrap}
+.ohlc b{font-weight:560;color:var(--text2)}.ohlc b.up{color:var(--up)}.ohlc b.down{color:var(--down)}
+.cpc{position:relative;flex:1;min-height:0}
+.lw{position:absolute;inset:0}
+.cpm{position:absolute;inset:0;display:grid;place-items:center;color:var(--text2);pointer-events:none}
+.dv{position:absolute;left:0;top:0;z-index:3;overflow:hidden;pointer-events:none;touch-action:none;font:560 12px/1 var(--font)}
+.dv.on{pointer-events:all;cursor:crosshair}
+.dv .hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:move}
+.dv.on .hit,.dv.on .grip{pointer-events:none}
+.dv .grip{fill:var(--ground);stroke-width:2;pointer-events:all;cursor:grab}
+.dv .rnd{fill:rgba(155,135,255,.05)}.dv .rndl{stroke:rgba(155,135,255,.45);stroke-dasharray:3 4}.dv .rndt{fill:var(--text3);font-weight:500}
+.dv .beat{fill:currentColor;transform-box:fill-box;transform-origin:center;stroke:currentColor;stroke-width:0;animation:beat 1.6s ease-out infinite}
+@keyframes beat{0%{stroke-width:0;stroke-opacity:.6}70%,100%{stroke-width:16;stroke-opacity:0}}
+
+/* ------------------------------------------------ markets */
+.mk{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:var(--gap)}
+.mc{position:relative;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--r3);overflow:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.mc::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s;background:radial-gradient(260px circle at var(--mx,50%) var(--my,0),rgba(155,135,255,.16),transparent 70%)}
+.mc:hover{transform:translateY(-2px)}.mc:hover::before{opacity:1}
+.mc>*{position:relative}
+.mc header{position:static;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;backdrop-filter:none}
+.mc h2{font-size:var(--s3)}.mt{font-size:var(--s4);font-weight:640}
+.mprog{height:4px;border-radius:var(--pill);overflow:hidden;background:var(--raise)}
+.mprog i{display:block;height:100%;background:var(--bot);transform-origin:left;transition:transform .3s linear,background 1s}.mprog i.late{background:var(--warn)}
+.mrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mrow span,.mrow small{display:block;color:var(--text2)}.mrow b{font-size:var(--s3);font-weight:620}
+.mrow small{font-size:var(--s1);font-weight:560;min-height:18px}.mrow small.up{color:var(--up)}.mrow small.down{color:var(--down)}
+.mside{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mside div{padding:8px 12px;border-radius:9px}
+.mside .u{background:var(--up-soft)}.mside .d{background:var(--down-soft)}
+.mside span{font-size:var(--s1);font-weight:600}.mside .u span{color:var(--up)}.mside .d span{color:var(--down)}
+.mside b{display:block;font-size:var(--s5);font-weight:660;font-stretch:108%;line-height:1.15}
+.mside .tick,.mc .tick{animation:tick .45s ease-out}@keyframes tick{from{opacity:.35;transform:translateY(-4px)}}
+.mside b{transform-origin:left}
+.mrun{display:grid;gap:5px;font-size:var(--s1);margin-top:auto}.mrun .sdots:empty{display:none}
+.mc footer{display:flex;align-items:center;gap:8px}
+.mcall{color:var(--text2);font-weight:560}.mcall.on{padding:5px 13px;border-radius:var(--pill)}.mcall.up{background:var(--up-soft);color:var(--up)}.mcall.down{background:var(--down-soft);color:var(--down)}
+.mc.hot{box-shadow:inset 0 0 0 1.5px var(--bot),0 18px 36px -24px #000}
+
+/* ------------------------------------------------ practice ticket */
+.tseg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:var(--pill);background:var(--ground)}
+.tseg button{min-height:40px;border:0;border-radius:var(--pill);background:none;color:var(--text2);font-weight:620;cursor:pointer}
+.tseg button[aria-pressed=true]{background:var(--up);color:#07251A}.tseg [data-side=NO][aria-pressed=true]{background:var(--down);color:#36090F}
+.amts{display:grid;grid-template-columns:repeat(4,1fr) 1.5fr;gap:4px;margin:8px 0}
+.amts button,.amts label{display:flex;align-items:center;justify-content:center;min-height:38px;padding:0 6px;border:1px solid var(--line);border-radius:var(--pill);background:none;color:var(--text2);font-weight:560}
+.amts button{cursor:pointer}.amts button:hover{background:var(--raise)}
+.amts button[aria-pressed=true]{border-color:var(--bot);background:var(--bot-soft);color:var(--text)}
+.amts input{width:100%;min-width:0;align-self:stretch;padding:0 2px;border:0;outline:0;background:none;color:var(--text);font:inherit;appearance:textfield}
+.amts label:focus-within{border-color:var(--bot)}
+.amts input::placeholder{color:var(--text3)}
+.tline{display:flex;justify-content:space-between;padding:4px 0;color:var(--text2)}.tline b{color:var(--text);font-weight:640}.tline b.up{color:var(--up)}
+.perf{height:0;margin:8px 0;border-top:2px dotted var(--line)}
+.buy{width:100%;min-height:42px;border:0;border-radius:var(--pill);background:var(--up);color:#07251A;font-size:var(--s3);font-weight:680;cursor:pointer}
+.ticket.dn .buy{background:var(--down);color:#36090F}
+.buy:hover:not(:disabled){filter:brightness(1.09)}.buy:disabled{background:var(--raise)!important;color:var(--text3)!important;cursor:default}
+.buy.tear{animation:tear .5s cubic-bezier(.3,1.4,.5,1)}
+@keyframes tear{30%{transform:translateY(5px) rotate(-1.2deg)}}
+.ticket .note{margin-top:8px}
+/* on Live the bot's call leads, so the ticket stays quiet; the Practice page keeps the solid button */
+[data-page=live] .buy{background:none;color:var(--up);box-shadow:inset 0 0 0 1.5px var(--up)}[data-page=live] .dn .buy{background:none;color:var(--down);box-shadow:inset 0 0 0 1.5px var(--down)}
+[data-page=live] .buy:hover:not(:disabled){background:var(--up-soft)}[data-page=live] .dn .buy:hover:not(:disabled){background:var(--down-soft)}[data-page=live] .buy:disabled{box-shadow:none}
+[data-page=live] .tseg button[aria-pressed=true]{background:var(--up-soft);color:var(--up)}[data-page=live] .tseg [data-side=NO][aria-pressed=true]{background:var(--down-soft);color:var(--down)}
+
+/* the Charts title sits on one line, to leave the room to the charts */
+@media (pointer:coarse){.seg button,.layers button,.tabs button,.alertbtn,.btn,.amts button,.amts label,.tfs button,.l2 .tfs button,.l4 .tfs button,.cp select{min-height:44px}.tools button,.tools .ink{height:44px;width:44px}.tools{width:52px}}
+.tk{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:10px 10px 10px 16px;border-radius:10px;background:var(--up-soft);animation:drop .45s cubic-bezier(.2,1.3,.4,1)}
+.tk.d{background:var(--down-soft)}.tk b{font-weight:660}.tk small{display:block;color:var(--text2);font-size:var(--s1)}
+@keyframes drop{from{opacity:0;transform:translateY(-14px)}}
+#toasts{position:fixed;right:20px;bottom:20px;z-index:40;display:grid;gap:8px;justify-items:end;max-width:min(380px,calc(100vw - 32px))}
+.toast{position:relative;padding:12px 20px;border-radius:10px;background:#1C1832;box-shadow:inset 0 0 0 1px rgba(155,135,255,.3),0 16px 40px -12px #000;font-weight:560;animation:toast .45s cubic-bezier(.2,1.3,.4,1)}
+.toast.up{color:var(--up)}.toast.down{color:var(--down)}.toast.out{opacity:0;transform:translateY(8px);transition:.35s}
+@keyframes toast{from{opacity:0;transform:translateY(18px) scale(.96)}}
+.spark{position:absolute;left:50%;top:0;width:7px;height:7px;border-radius:2px;animation:spark 1.1s cubic-bezier(.1,.7,.3,1) both}
+@keyframes spark{to{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
+
+/* ------------------------------------------------ smaller screens */
+@media (max-width:860px){
+  nav{overflow-x:auto;scrollbar-width:none}
+  .desk{flex-direction:column}.tools{flex-direction:row;width:100%;overflow-x:auto}.tools button{flex:none;width:40px;height:40px}.tools .ink{width:30px;height:40px}.tools hr{width:0;height:22px;margin:auto 4px;border:0;border-left:1px solid var(--line)}
+  .panes.l2,.panes.l4{grid-template-columns:minmax(0,1fr)}.cp,.l4 .cp{height:420px;min-height:0}
+  .tfs{width:100%;overflow-x:auto}.ohlc span:nth-child(5){display:none}
+  .cp select{min-height:40px}
+}
+@media (max-width:1100px){[data-page=practice] .sidebar{order:-1}}
+@media (max-width:560px){nav a{padding:0 9px}}
+@media (prefers-reduced-motion:reduce){#stars i{opacity:.45}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* two tidy columns of tools beside the Live chart */
+@media (min-width:861px){.card .tools{display:grid;grid-template-columns:32px 32px;width:74px;align-content:start}.card .tools hr{grid-column:1/-1;width:56px}.card .tools .ink{height:32px}}
+.mc h2{font:600 14px var(--sans);letter-spacing:0;text-transform:none;color:var(--text)}
+/* on a phone the chart matters more than the ticket, which has its own page */
+@media (max-width:700px){[data-page=live] .side .card:has([data-ticket]){display:none}}
+#typeSeg button{display:inline-flex;align-items:center;gap:6px}#typeSeg svg{width:16px;height:13px}#typeSeg button:disabled{opacity:.35;cursor:default}
+
+/* coin button, top right */
+.coinpick{position:relative}
+button.coin{display:inline-flex;align-items:center;gap:7px;min-height:30px;color:var(--text);font-family:var(--sans);cursor:pointer}
+button.coin:hover,button.coin[aria-expanded=true]{border-color:var(--accent)}
+button.coin svg{width:11px;height:11px;fill:none;stroke:var(--text2);stroke-width:1.8;transition:transform .18s}button.coin[aria-expanded=true] svg{transform:rotate(180deg)}
+.coinmenu{position:absolute;right:0;top:calc(100% + 8px);z-index:30;display:grid;gap:2px;width:250px;padding:8px;border-radius:12px;background:#14102A;border:1px solid var(--line);box-shadow:0 18px 44px -12px #000}
+.coinmenu[hidden]{display:none}
+.coinmenu p{margin:2px 8px 6px;font-size:12px;color:var(--text2)}
+.coinmenu button,.coinmenu a{display:flex;align-items:center;gap:10px;min-height:38px;padding:4px 8px;border:0;border-radius:8px;background:none;color:var(--text);font:500 13.5px var(--sans);text-align:left;cursor:pointer;text-decoration:none}
+.coinmenu button:hover,.coinmenu a:hover,.coinmenu :focus-visible{background:rgba(155,135,255,.16)}
+.coinmenu em{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--text2)}
+.coinmenu a{justify-content:center;margin-top:4px;border-top:1px solid var(--line2);border-radius:0 0 8px 8px;color:var(--accent)}
+@media (max-width:700px){.coinmenu{right:auto;left:0}}
+.tvoff{margin:0;height:100%;display:grid;place-content:center;gap:6px;text-align:center;color:var(--text2);padding:0 24px}.tvoff b{color:var(--text)}
+
+/* Kalshi beside Polymarket */
+.vs{width:100%;border-collapse:collapse}.vs th,.vs td{padding:5px 0;font-weight:600}.vs thead th{font-size:11px;font-weight:500;color:var(--text2)}
+.vs tbody th{text-align:left}.vs tbody td{font-size:15px}.vs tbody tr+tr>*{border-top:1px solid var(--line)}

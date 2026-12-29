@@ -331,18 +331,12 @@ so it can only be a live signal going forward, not a backtest.
 
 ## The dashboard
 
-http://localhost:8000 has four pages (top menu):
+http://localhost:8000 has eight pages (top menu): **Live**, **Markets** (every coin's round, prices only),
+**Charts** (1 second to 1 day, with drawing tools), **Practice** (pretend $100 at real Kalshi prices, kept apart from
+the bot's record and from v2's paper trades), **Portfolio**, **Strategies**, **Proof** and **Backtests**.
 
-- **Live**: this round's target price, where the price is now and how big the lead is compared with a normal
-  move, a countdown ring, the bot's call in plain words, Kalshi's odds next to the bot's, a chart with
-  15m / 1H / 4H views (each round's target as a dashed line, how each round ended, and whether the bot's call
-  was right), what the bot sees (trend on 1/3/5/15-minute candles, RSI, MACD, VWAP, order book), every
-  switched-on strategy's current call, and how the bot's calls did today.
-- **Portfolio**: a month calendar of your real Kalshi results (read-only, needs your key in `.env`), with
-  each day's profit or loss, week totals, the rounds on a day you pick, a running total and open positions.
-- **Strategies**: switch strategies on and off, see each one's live call record and backtest verdict, and
-  the "why no trade" log.
-- **Backtests**: your latest report card and blend test.
+This is Playerone05/s33k3r's dashboard (main, 2026-12-29). The recorder's prices, rules and trades are unchanged, and his
+Polymarket recording, nightly jobs and server scripts are left out. The v2 pages keep their own styles (`v2-base.css`).
 
 The old one-page dashboard is still at http://localhost:8000/classic.
 

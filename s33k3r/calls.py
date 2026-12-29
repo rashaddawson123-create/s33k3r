@@ -49,6 +49,12 @@ class CallLog:
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
         if "grade" not in cols:
             self.db.execute("ALTER TABLE calls ADD COLUMN grade TEXT")
+        if "rules_sig" not in cols:      # fingerprint of the strategy's rules when the call was made
+            self.db.execute("ALTER TABLE calls ADD COLUMN rules_sig TEXT")
+        if "ask_size" not in cols:       # contracts sitting at that ask (could you really have bought?)
+            self.db.execute("ALTER TABLE calls ADD COLUMN ask_size REAL")
+        if "mid60" not in cols:          # Kalshi's middle YES price about 60 s after the call (see proof.py)
+            self.db.execute("ALTER TABLE calls ADD COLUMN mid60 REAL")
         self.db.commit()
 
     def made(self, ticker: str, strategy: str) -> bool:
@@ -68,12 +74,25 @@ class CallLog:
         c = {"ticker": ticker, "opened_ts": time.time(), "close_ts": close_ts, "side": side, "price": price,
              "fee": fee_per_contract(price, self.fee_rate), "secs_left": tick.get("secs_left"),
              "edge": edge, "p": (p if side == "YES" else 1 - p) if p is not None else None, "btc": tick.get("btc"),
-             "strategy": strategy, "grade": rules_mod.grade(edge, tick.get("agree", 0))}
+             "strategy": strategy, "grade": rules_mod.grade(edge, tick.get("agree", 0)),
+             "rules_sig": tick.get("rules_sig"),
+             "ask_size": tick.get("yes_ask_size") if side == "YES" else tick.get("no_ask_size")}
         cols = list(c)
         cur = self.db.execute(f"INSERT INTO calls ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                               [c[k] for k in cols])
         self.db.commit()
         return {**c, "id": cur.lastrowid}
+
+    def mark(self, ticker: str, now: float, yes_bid: float | None, yes_ask: float | None) -> int:
+        """Note Kalshi's middle price 60 s after a call, once. Only a real two-sided price counts (5¢ wide at most),
+        and only within 15 s of the minute: a later price would not be the same test."""
+        if yes_bid is None or yes_ask is None or not 0 <= yes_ask - yes_bid <= 0.05 + 1e-9:
+            return 0
+        n = self.db.execute("UPDATE calls SET mid60=? WHERE ticker=? AND mid60 IS NULL AND opened_ts BETWEEN ? AND ?",
+                            [(yes_bid + yes_ask) / 2, ticker, now - 75, now - 60]).rowcount
+        if n:
+            self.db.commit()
+        return n
 
     def settle(self, ticker: str, result: str) -> int:
         rows = self.db.execute("SELECT * FROM calls WHERE ticker=? AND result=''", [ticker]).fetchall()
@@ -108,6 +127,14 @@ class CallLog:
         return {**_block(done), "by_grade": by_grade,
                 "open": open_, "recent": list(reversed(done[-12:]))}
 
+    def streak(self, strategy: str) -> dict:
+        """The run this strategy's newest calls are on. Calls made on the old, late prices don't count."""
+        from .practice import streak
+        from .proof import QUOTES
+        return streak([r[0] > 0 for r in self.db.execute(
+            "SELECT pnl FROM calls WHERE strategy=? AND result!='' AND rules_sig LIKE ? ORDER BY opened_ts",
+            [strategy, QUOTES + "%"])])
+
     def grade_a_by_edge(self, strategy: str, since: float | None = None) -> dict:
         """The settled grade-A calls for one strategy, graded on edge alone (agree=0) to match the
         blend backtest exactly — so the live watch compares apples to apples with the +5¢ it promised."""
@@ -117,7 +144,9 @@ class CallLog:
             where.append("opened_ts>=?"); args.append(since)
         rows = [dict(r) for r in self.db.execute(
             f"SELECT * FROM calls WHERE {' AND '.join(where)} ORDER BY opened_ts", args)]
-        a = [c for c in rows if c["edge"] is not None and rules_mod.grade(c["edge"]) == "A"]
+        from .proof import QUOTES          # calls made on the old, late prices don't count
+        a = [c for c in rows if c["edge"] is not None and rules_mod.grade(c["edge"]) == "A"
+             and (c.get("rules_sig") or "").startswith(QUOTES)]
         return _block(a)
 
     def markers(self, since_ts: float) -> list[dict]:

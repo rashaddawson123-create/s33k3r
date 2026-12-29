@@ -77,6 +77,9 @@ def use_coin(coin: str) -> None:
 
 
 use_coin(os.environ.get("S33K3R_COIN", "btc"))
+# Coins whose live grade-A calls feed the Proof page.
+WATCH_COINS = [c.strip().lower() for c in os.environ.get("S33K3R_WATCH_COINS", "btc").split(",")
+               if c.strip().lower() in COINS] or ["btc"]
 HOST = os.environ.get("S33K3R_HOST", "127.0.0.1")
 PORT = _i("S33K3R_PORT", 8000)
 
