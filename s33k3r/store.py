@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS ticks (
     ind TEXT
 );
 CREATE INDEX IF NOT EXISTS ticks_ticker ON ticks(ticker, ts);
+CREATE INDEX IF NOT EXISTS ticks_ts ON ticks(ts);         -- the chart reads recent odds every few seconds
 
 CREATE TABLE IF NOT EXISTS orderbook (
     ts REAL NOT NULL, ticker TEXT, secs_left REAL,
@@ -218,6 +219,16 @@ class Store:
             mid = (r["yes_bid"] + r["yes_ask"]) / 2 if r["yes_bid"] is not None and r["yes_ask"] is not None else None
             by_min[int(r["ts"] // 60 * 60)] = {"ticker": r["ticker"], "mid": mid, "p": r["p_fair"]}
         return [{"time": t, **v} for t, v in sorted(by_min.items())]
+
+    def odds_line(self, since_ts: float, step: int) -> list[dict]:
+        """Kalshi's UP price (mid) and our chance, last value in each `step` seconds. A step where
+        Kalshi had no two-sided quote keeps mid=None: a gap on the chart, not an invented price."""
+        rows = self.db.execute(
+            """SELECT CAST(ts / ? AS INTEGER) * ? AS t, MAX(ts), ticker, yes_bid, yes_ask, p_fair
+               FROM ticks WHERE ts >= ? GROUP BY t ORDER BY t""", [step, step, since_ts]).fetchall()
+        return [{"time": r["t"], "ticker": r["ticker"], "p": r["p_fair"],
+                 "mid": (r["yes_bid"] + r["yes_ask"]) / 2 if r["yes_bid"] is not None and r["yes_ask"] is not None else None}
+                for r in rows]
 
     def results_since(self, since_ts: float) -> list[dict]:
         """Settled windows (recorded live or downloaded) for chart markers."""

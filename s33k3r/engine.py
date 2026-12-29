@@ -10,10 +10,14 @@ from collections import deque
 
 from . import config
 from .feeds import book_quotes, make_feeds
-from . import blend, indicators, rules as rules_mod, strategies as strat_mod
-from .model import edge, fair_prob_yes, sigma_from_closes
+from . import watchdog, blend, indicators, rules as rules_mod, strategies as strat_mod, proof, levels as levels_mod
+from .moments import Moments
+from .model import edge, fair_prob_yes, sigma_from_closes, taker_fee_per_contract
 from .kalshi_auth import KalshiAuth
+from .bars import BarDesk
 from .calls import CallLog
+from .markets import Markets
+from .practice import Practice
 from .store import Store
 
 TIMEFRAMES = (60, 300, 900)
@@ -41,6 +45,15 @@ class Engine:
         self._last_sig: dict[str, str] = {}
         self._last_log: dict[str, tuple] = {}
         self.calls = CallLog(self.store.db, config.FEE_RATE)
+        self.moments = Moments(self.store.db)
+        self.practice = Practice(self.store.db, config.FEE_RATE)
+        self.started = time.time()
+        self.flow_ok = 0.0                       # when the trade recorder last got an answer
+        self.beat: dict = {"on": bool(watchdog.url()), "ok": None, "missed": None}
+        self.desk = BarDesk(self.feeds)                    # candles for the charts
+        self.markets = Markets(self.feeds)
+        self._last_minute: deque[tuple[float, str, float]] = deque(maxlen=5000)   # (ts, side, contracts) Kalshi trades
+        self._lv: tuple[float, list] = (0.0, [])           # (when, levels) for the moments feed
         self.book: dict | None = None
         self.book_ts = 0.0
         self.book_ticker = ""
@@ -86,7 +99,8 @@ class Engine:
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
         loops = (self._price_loop, self._candle_loop, self._kalshi_loop, self._settle_loop,
-                 self._book_loop, self._flow_loop, self._portfolio_loop, self._index_loop)
+                 self._book_loop, self._flow_loop, self._portfolio_loop, self._index_loop, self._bars_loop,
+                 self._watchdog_loop)
         self._tasks = [asyncio.create_task(self._guard(f), name=f.__name__.strip("_").replace("_loop", ""))
                        for f in loops]
 
@@ -116,10 +130,19 @@ class Engine:
                 self.sources = prices
                 self.samples.append((time.time(), statistics.median(prices.values())))
                 self.price_ts = time.time()
+                self._extra("charts", lambda: self.desk.coin(config.COIN).add_price(
+                    self.price_ts, prices.get("coinbase") or self.samples[-1][1]))
                 self.errors.pop("price_loop", None)
             else:
                 self.errors["price_loop"] = "no exchange answered"
             await asyncio.sleep(config.PRICE_POLL_SECS)
+
+    async def _bars_loop(self) -> None:
+        """Second-by-second trades, only for charts somebody has open."""
+        while True:
+            await self.desk.poll()
+            self.errors.pop("bars_loop", None)
+            await asyncio.sleep(2)
 
     async def _index_loop(self) -> None:
         """The index Kalshi settles on (CF Benchmarks RTI), read through Kalshi's API with your key.
@@ -212,12 +235,15 @@ class Engine:
 
     async def _settle_loop(self) -> None:
         while True:
-            tickers = set(self.store.unsettled(time.time() - 5)) | set(self.calls.unsettled_tickers(time.time() - 5))
+            tickers = set(self.store.unsettled(time.time() - 5)) | set(self.calls.unsettled_tickers(time.time() - 5)) \
+                | set(self.practice.unsettled(time.time() - 5))
             for ticker in tickers:
                 m = await self.feeds.market(ticker)
                 if m and m.get("result") in ("yes", "no"):
                     self.store.set_window(ticker, result=m["result"])
                     self.calls.settle(ticker, m["result"])
+                    self._extra("practice", lambda: self.practice.settle(ticker, m["result"]))
+                    self._extra("settled_moment", lambda: self._settled_moment(ticker, m["result"]))
             await asyncio.sleep(30)
 
     # -------------------------------------------------------------------- pricing
@@ -335,7 +361,9 @@ class Engine:
             if fresh_s and st["active"]:
                 self.calls.add(m["ticker"], m["close_ts"], sig,
                                {"yes_ask": m["yes_ask"], "no_ask": m["no_ask"], "p_fair": p_s, "secs_left": secs_left,
-                                "edge_yes": e_y, "edge_no": e_n, "btc": btc, "agree": agree}, strategy=st["id"])
+                                "edge_yes": e_y, "edge_no": e_n, "btc": btc, "agree": agree,
+                                "yes_ask_size": m.get("yes_ask_size"), "no_ask_size": m.get("no_ask_size"),
+                                "rules_sig": proof.rules_sig(st["rules"])}, strategy=st["id"])
             if st is primary:
                 fresh, signal, self.notes = fresh_s, sig, notes
                 p, e_yes, e_no, use_main_blend = p_s, e_y, e_n, use_blend
@@ -364,6 +392,46 @@ class Engine:
         self.store.add_tick({**self.last_tick, "ind": {**(ind or {}), "quotes": "book"}})   # marks real prices
         if fresh:
             self.store.bump_signals(m["ticker"])
+        self._extra("proof", lambda: self.calls.mark(m["ticker"], now, m["yes_bid"], m["yes_ask"]))   # price a minute after each call
+        self._extra("moments", lambda: self._watch_moments(now, m, None if stale else btc, mid))
+
+    def _extra(self, name: str, do) -> None:
+        """Run something only the dashboard needs. If it breaks, the page says so and recording carries on."""
+        try:
+            do()
+            self.errors.pop(name, None)
+        except Exception as e:  # noqa: BLE001
+            self.errors[name] = f"{type(e).__name__}: {e}"[:200]
+
+    def _watch_moments(self, now: float, m: dict, price: float | None, mid: float | None) -> None:
+        if now - self._lv[0] > 15:
+            self._lv = (now, self._levels(60, price)[0])
+        h = self._headline() or {}
+        r = next((s["rules"] for s in self.strategies if s["id"] == self.HEADLINE and s["active"]), None)
+        self.moments.observe({
+            "now": now, "ticker": m["ticker"], "open_ts": m["open_ts"], "close_ts": m["close_ts"],
+            "price": price, "strike": self.strike, "sigma": self.sigma, "mid": mid, "levels": self._lv[1],
+            "flow": (self._flow_yes, self._flow_no, self._flow_n) if self._flow_ticker == m["ticker"] else None,
+            "window": (r.get("max_secs_left", 900), r.get("min_secs_left", 0)) if r else None,
+            "take": ("UP" if h["signal"] == "YES" else "DOWN", h.get("taker_price")) if h.get("take") else None})
+
+    def _settled_moment(self, ticker: str, result: str) -> None:
+        w = self.store.db.execute("SELECT close_ts FROM windows WHERE ticker=?", [ticker]).fetchone()
+        if result not in ("yes", "no") or not w or time.time() - (w["close_ts"] or 0) > 900:
+            return                                       # catching up on old rounds isn't news
+        c = self.store.db.execute("SELECT pnl FROM calls WHERE ticker=? AND strategy=? LIMIT 1",
+                                  [ticker, self.HEADLINE]).fetchone()
+        self.moments.settled(time.time(), ticker, result, c["pnl"] if c else None)
+
+    def _levels(self, tf: int, spot: float | None, by_sec: dict | None = None) -> tuple[list[dict], float]:
+        """Support/resistance lined up with the price line, and the shift used. Candles come from an
+        exchange, the line from the settlement index, so the two sit a few dollars apart."""
+        candles = self.tf_candles.get(tf) or []
+        if by_sec is None:
+            by_sec = {p["time"]: p["value"] for p in self._dense_price(time.time() - 12 * tf)}
+        gaps = [by_sec[t] - c["c"] for c in candles[-11:-1] for t in [int(c["t"]) + tf - 1] if t in by_sec]
+        basis = statistics.median(gaps) if len(gaps) >= 3 else 0.0
+        return levels_mod.shift(levels_mod.find_levels(candles, spot - basis if spot else None, tf), basis), basis
 
     # ----------------------------------------------------------------- strategies
     HEADLINE = "early_blend"                             # the proven edge drives the main signal
@@ -391,10 +459,129 @@ class Engine:
                 if maker_px >= taker_px:
                     maker_px = round(bid, 2)                     # …unless the spread is one tick: just join the bid
                 maker_edge = edge(p_side, maker_px, config.FEE_CONTRACTS, config.FEE_RATE)
+        # the most you can pay and still be grade A (edge after fees at or above the A cut)
+        max_px = None
+        if m and sig in ("YES", "NO") and ss.get("p") is not None:
+            p_side = ss["p"] if sig == "YES" else 1 - ss["p"]
+            a_cut = dict(rules_mod.GRADE_CUTS)["A"]
+            for c in range(99, 0, -1):
+                if edge(p_side, c / 100, config.FEE_CONTRACTS, config.FEE_RATE) >= a_cut:
+                    max_px = c / 100
+                    break
+        # the strategy's entry window: when it stops looking for an entry this round
+        r = st.get("rules") or {}
+        win_end = (m["close_ts"] - r.get("min_secs_left", 0)) if m and m.get("close_ts") else None
         return {"strategy": self.HEADLINE, "name": st["name"], "signal": sig, "grade": eg,
                 "take": sig in ("YES", "NO") and eg == "A", "edge": tedge,
                 "maker_price": maker_px, "maker_edge": maker_edge, "taker_price": taker_px,
+                "max_price": max_px, "window_end_ts": win_end,
                 "model_used": ss.get("model_used"), "notes": ss.get("notes") or []}
+
+    def _breakeven(self) -> dict | None:
+        """How often each side has to win just to get your money back at today's ask: the price plus Kalshi's fee.
+        Display only."""
+        m = self.market
+        return {side: (ask + taker_fee_per_contract(ask, config.FEE_CONTRACTS, config.FEE_RATE))
+                if ask is not None and 0 < ask < 1 else None
+                for side, ask in (("yes", m["yes_ask"]), ("no", m["no_ask"]))}
+
+    def _skip(self) -> dict | None:
+        """Why the main signal is passing on this moment, in plain words. None while it has a call or is
+        waiting for its entry minutes. Display only: it changes no signal, grade or record."""
+        ss = self.strat_state.get(self._primary()["id"]) or {}
+        sig, p, notes = ss.get("signal"), ss.get("p"), " ".join(ss.get("notes") or [])
+        if sig == "STALE":
+            return {"short": "price is old", "why": "There's no fresh price to judge, so the bot won't guess."}
+        if sig != "NO TRADE" or "blend not used" in notes:
+            return None
+        if "spread" in notes:
+            return {"short": "buy and sell prices too far apart", "why": "You would lose too much just getting in and out."}
+        if p is not None and abs(p - 0.5) < 0.05:
+            return {"short": "too close to call", "why": f"The bot sees it as about {p * 100:.0f}% UP, close to a coin flip."}
+        best = max((e for e in (ss.get("edge_yes"), ss.get("edge_no")) if e is not None), default=None)
+        rules = self._primary()["rules"]
+        if best is not None and best < float(rules.get("min_edge") or 0):
+            return {"short": "too expensive", "why": "After fees, neither side is cheap enough for the chance the bot gives it."}
+        return None                                      # another rule stopped it: its own note says which
+
+    def _call_now(self) -> dict | None:
+        """This round's call, kept until the round ends: what the bot said, at what price, and whether that price
+        is still there. Display only: it changes no signal, grade or record."""
+        m = self.market
+        rows = [dict(r) for r in self.store.db.execute("SELECT * FROM calls WHERE ticker=? ORDER BY opened_ts", [m["ticker"]])]
+        names = {s["id"]: s["name"] for s in self.strategies}
+        c = next((r for r in rows if r["strategy"] == self.HEADLINE), None)
+        others = [{"name": names.get(r["strategy"], r["strategy"]), "side": r["side"], "price": r["price"]}
+                  for r in rows if r["strategy"] != self.HEADLINE]
+        if not c:
+            return {"others": others} if others else None
+        g = rules_mod.grade(c["edge"])
+        rules = next((s["rules"] for s in self.strategies if s["id"] == self.HEADLINE), {})
+        need = dict(rules_mod.GRADE_CUTS)["A"] if g == "A" else float(rules.get("min_edge") or 0)
+        top = next((k / 100 for k in range(99, 0, -1) if c["p"] is not None and
+                    edge(c["p"], k / 100, config.FEE_CONTRACTS, config.FEE_RATE) >= need), None)
+        yes = c["side"] == "YES"
+        p = (self.strat_state.get(self.HEADLINE) or {}).get("p")
+        p_now, ask = None if p is None else p if yes else 1 - p, m["yes_ask"] if yes else m["no_ask"]
+        e_now = edge(p_now, ask, config.FEE_CONTRACTS, config.FEE_RATE) if p_now is not None else None
+        in_time = m["close_ts"] - time.time() >= float(rules.get("min_secs_left") or 0)
+        # "open" only while the bot would still make this call at today's price: a side that got cheap because it is
+        # losing must never look like a bargain
+        status = ("none" if ask is None else "late" if top is not None and ask > top + 1e-9
+                  else "open" if in_time and e_now is not None and e_now >= need else "passed")
+        return {"status": status, "side": c["side"], "price": c["price"], "opened_ts": c["opened_ts"], "grade": g, "edge": c["edge"],
+                "max_price": top, "now_ask": m["yes_ask"] if yes else m["no_ask"],
+                "now_bid": m["yes_bid"] if yes else m["no_bid"], "pays": 1 / (c["price"] + c["fee"]),
+                "chance": None if p is None else p if yes else 1 - p, "others": others}
+
+    def _pressure(self, now: float, secs: int = 60) -> dict | None:
+        """Who has been buying in the last minute: contracts people paid up for on each side."""
+        if self._flow_ticker != self.market["ticker"] or now - self.flow_ts > 30:
+            return None
+        got = [t for t in list(self._last_minute) if t[0] >= max(now - secs, self.market["open_ts"])]
+        up, down = (sum(n for _, s, n in got if s == side) for side in ("yes", "no"))
+        return {"up": up, "down": down, "trades": len(got), "share": up / (up + down) if up + down else None}
+
+    def fresh_book(self) -> dict | None:
+        m = self.market
+        ok = m and self.book and self.book_ticker == m["ticker"] and time.time() - self.book_ts < config.STALE_SECS
+        return self.book if ok else None
+
+    def practice_state(self) -> dict:
+        m = self.market
+        return {**self.practice.state(m, self.fresh_book()), "close_ts": m["close_ts"] if m else None,
+                "ticker": m["ticker"] if m else None}
+
+    async def candles_view(self, coin: str, tf: int, since: float = 0) -> dict:
+        """One chart's candles. This bot's own coin is nudged onto the index Kalshi settles on, so above and below
+        the target mean the same thing here as on Kalshi."""
+        bars, shift, now = await self.desk.candles(coin, tf), 0.0, time.time()
+        out = {"coin": coin, "tf": tf, "now": now, "shift": 0.0, "round": None, "calls": [], "bars": bars}
+        if coin == config.COIN:
+            last = self.desk.coin(coin).last_price()
+            if self._index_fresh(now) and last:
+                cb = {int(b["t"]): b["c"] for b in self.desk.coin(coin).bars(1, 90, now)}
+                gaps = [v - cb[int(t)] for t, v in self.index if int(t) in cb]
+                shift = statistics.median(gaps) if len(gaps) >= 10 else 0.0
+            m = self.market
+            out.update(shift=shift, round={"open_ts": m["open_ts"], "close_ts": m["close_ts"], "strike": self.strike} if m else None)
+            if bars and tf <= 900:
+                out["calls"] = [c for c in self.calls.markers(bars[0]["t"]) if c["strategy"] == self.HEADLINE]
+        dp = 2 if bars and bars[-1]["c"] >= 1000 else 4 if bars and bars[-1]["c"] >= 1 else 6
+        out["bars"] = [{"time": int(b["t"]), **{k: round(b[j] + shift, dp) for k, j in
+                        (("open", "o"), ("high", "h"), ("low", "l"), ("close", "c"))}, "volume": round(b["v"], 4)} for b in bars if b["t"] >= since]
+        return out
+
+    async def markets_view(self) -> dict:
+        m, own = self.market, None
+        if m:
+            own = {"coin": config.COIN, "name": config.COINS[config.COIN]["name"], "price": self._spot(time.time())[0],
+                   "open_ts": m["open_ts"], "close_ts": m["close_ts"], "strike": self.strike,
+                   **{k: m[k] for k in ("yes_ask", "no_ask", "yes_bid", "no_bid")}}
+        elif config.COIN:
+            own = {"coin": config.COIN, "name": config.COINS[config.COIN]["name"], "price": self._spot(time.time())[0],
+                   "error": "No open round right now."}
+        return {"now": time.time(), "own": config.COIN, "rows": await self.markets.all(own, self.store.db)}
 
     def _primary(self) -> dict:
         act = [s for s in self.strategies if s["active"]]
@@ -475,9 +662,11 @@ class Engine:
                     else:
                         self._flow_no += d["count"]
                     self._flow_n += 1
+                    self._last_minute.append((d["ts"], d["side"], d["count"]))
                     self._flow_last = d["yes_price"]
+                    self._extra("big_trades", lambda d=d: self.moments.trade(time.time(), m["ticker"], d))
                     got += 1
-                now = time.time()
+                now = self.flow_ok = time.time()
                 tot = self._flow_yes + self._flow_no
                 self.flow = {"ticker": m["ticker"], "yes_vol": self._flow_yes, "no_vol": self._flow_no,
                              "trades": self._flow_n, "last_price": self._flow_last,
@@ -489,6 +678,23 @@ class Engine:
                                         self._flow_yes, self._flow_no, self._flow_n, self._flow_last)
                 self.errors.pop("flow_loop", None)
             await asyncio.sleep(config.FLOW_POLL_SECS)
+
+    def recording(self) -> dict:
+        bad = watchdog.problems({"prices": self.price_ts, "Kalshi": self.kalshi_ts, "trade flow": self.flow_ok},
+                                time.time(), self.started)
+        return {**self.beat, "stopped": bad}
+
+    async def _watchdog_loop(self) -> None:
+        counted = 0.0
+        while True:
+            address = watchdog.url()
+            if address and self.feeds.http:
+                self.beat["ok"] = await watchdog.check_in(self.feeds.http, address, self.recording()["stopped"])
+            if time.time() - counted > 3600:
+                counted = time.time()
+                self.beat["missed"] = await asyncio.to_thread(watchdog.missed, config.DB_PATH)
+            self.errors.pop("watchdog_loop", None)
+            await asyncio.sleep(60)
 
     async def _portfolio_loop(self) -> None:
         """Your real Kalshi account (read-only), if an API key is set up."""
@@ -535,6 +741,12 @@ class Engine:
             "notes": self.notes if m else [],
             "primary": self._primary()["id"],
             "headline": self._headline() if m else None,
+            "moments": self.moments.recent(),
+            "call": self._call_now() if m else None,
+            "recording": self.recording(),
+            "breakeven": self._breakeven() if m else None,
+            "skip": self._skip() if m else None,
+            "pressure": self._pressure(now) if m else None,
             "strategies": [{"id": st["id"], "name": st["name"], "active": st["active"],
                             **{k: v for k, v in (self.strat_state.get(st["id"]) or {}).items()}}
                            for st in self.strategies] if m else [],
@@ -592,6 +804,28 @@ class Engine:
         self._settle_cache[key] = (time.time(), out)
         return out
 
+    # dashboard chart views: how far back, candle size, seconds per point on the line
+    VIEWS = {"15m": (900, 60, 5), "1H": (3600, 60, 20), "4H": (14400, 300, 300)}
+
+    def chart_view(self, view: str) -> dict:
+        """Everything the Live chart draws for one view (see static/app.js, pollChart)."""
+        span, tf, step = self.VIEWS.get(view, self.VIEWS["15m"])
+        m, now = self.market, time.time()
+        close = m["close_ts"] if m else (now // 900 + 1) * 900
+        since = close - span
+        candles = self.tf_candles.get(tf) or []
+        full = indicators.chart_payload(candles, list(self.samples)[-600:], m["open_ts"] if m else None,
+                                        m["close_ts"] if m else None, self.strike, period=tf, sigma=self.sigma, now=now)
+        spot = self._spot(now)[0]
+        price = self._dense_price(since - tf)
+        lv, basis = self._levels(tf, spot, {p["time"]: p["value"] for p in price})
+        return {"view": view, "from": since, "step": step, "period": tf, "now": now, "spot": spot, "basis": round(basis, 4),
+                "open_ts": m["open_ts"] if m else None, "close_ts": close, "strike": self.strike,
+                "bars": [b for b in full["bars"] if b["time"] >= since - tf], "price": price, "cone": full["cone"],
+                "levels": lv, "lookback_hours": round(len(candles) * tf / 3600, 1),
+                "odds": self.store.odds_line(since, step), "results": self.store.results_since(since),
+                "calls": self.calls.markers(since), "headline": self.HEADLINE}
+
     def chart(self, tf: int = 60) -> dict:
         tf = tf if tf in TIMEFRAMES else 60
         m = self.market
@@ -623,7 +857,8 @@ class Engine:
         out = self.calls.summary()                       # every switched-on strategy's calls together
         out["today"] = {k: v for k, v in self.calls.summary(since=day).items() if k not in ("open", "recent")}
         out["strategies"] = [{"id": st["id"], "name": st["name"], "active": st["active"],
-                              **{k: v for k, v in self.calls.summary(st["id"]).items() if k not in ("open", "recent")}}
+                              **{k: v for k, v in self.calls.summary(st["id"]).items() if k not in ("open", "recent")},
+                              "streak": self.calls.streak(st["id"])}
                              for st in self.strategies]
         hid = self.HEADLINE
         hname = next((st["name"] for st in self.strategies if st["id"] == hid), hid)
@@ -631,6 +866,59 @@ class Engine:
                         "all": self.calls.grade_a_by_edge(hid),
                         "today": self.calls.grade_a_by_edge(hid, since=day)}
         return out
+
+    def decisions(self, n: int = 24) -> dict:
+        """Decision log: one row per round — what the headline strategy decided, why, and how it turned out.
+        A trading journal the bot keeps for itself, so you can audit every call AND every skip."""
+        hid = self.HEADLINE
+        st = next((s for s in self.strategies if s["id"] == hid), None) or {}
+        r = st.get("rules") or {}
+        lo_s, hi_s = r.get("min_secs_left", 0), r.get("max_secs_left", 900)
+        db = self.store.db
+        rows, counts = [], {"rounds": 0, "take": 0, "watch": 0, "skip": 0}
+        for w in self.store.recent_windows(n):
+            tk = w["ticker"]
+            c = db.execute("SELECT * FROM calls WHERE ticker=? AND strategy=? LIMIT 1", [tk, hid]).fetchone()
+            others = [dict(x) for x in db.execute(
+                "SELECT strategy, side, result, pnl FROM calls WHERE ticker=? AND strategy!=?", [tk, hid])]
+            row = {"ticker": tk, "open_ts": w["open_ts"], "close_ts": w["close_ts"], "strike": w["strike"],
+                   "result": w["result"] or "", "others": others}
+            if c:
+                c = dict(c)
+                ga = c["edge"] is not None and rules_mod.grade(c["edge"]) == "A"
+                row.update({"decision": "take" if ga else "watch", "side": c["side"], "price": c["price"],
+                            "grade": rules_mod.grade(c["edge"]) if c["edge"] is not None else None, "edge": c["edge"],
+                            "secs_left": c["secs_left"], "pnl": c["pnl"] if c["result"] else None,
+                            "reason": "grade A, watch only" if ga else "not grade A: watched, not taken"})
+            else:
+                sc = db.execute("SELECT reason, signal FROM scans WHERE ticker=? AND strategy=? AND secs_left BETWEEN ? AND ? "
+                                "ORDER BY ts DESC LIMIT 1", [tk, hid, lo_s, hi_s]).fetchone()
+                live = w["close_ts"] and w["close_ts"] > time.time() and not w["result"]
+                if sc is None and live:
+                    sc = db.execute("SELECT reason, signal FROM scans WHERE ticker=? AND strategy=? ORDER BY ts DESC LIMIT 1",
+                                    [tk, hid]).fetchone()
+                pending = bool(live) and (w["close_ts"] - time.time()) >= lo_s     # its window isn't over yet
+                reason = (sc["reason"] if sc else "") or "no setup in its window"
+                if pending and (sc is None or sc["signal"] == "WAIT"):
+                    reason = f"its window opens at {int(hi_s // 60)} min left"
+                row.update({"decision": "pending" if pending else "skip", "reason": reason})
+            if row["decision"] != "pending":
+                counts["rounds"] += 1
+                counts[row["decision"]] += 1
+            rows.append(row)
+        return {"strategy": hid, "name": st.get("name", hid), "window": [lo_s, hi_s], "counts": counts, "rows": rows}
+
+    def _proof_args(self) -> dict:
+        st = next((s for s in self.strategies if s["id"] == self.HEADLINE), None)
+        return {"strategy": self.HEADLINE, "coins": config.WATCH_COINS, "own_coin": config.COIN,
+                "own_db": self.calls.db, "own_sig": proof.rules_sig(st["rules"]) if st else None}
+
+    def proof_state(self) -> dict:
+        """Live proof of the grade-A edge, combined across the watched coins (see proof.py)."""
+        return proof.build(**self._proof_args())
+
+    def proof_csv(self) -> str:
+        return proof.to_csv(**self._proof_args())
 
     def history(self) -> dict:
         return {"windows": self.store.recent_windows(12), "score": self.store.scoreboard()}

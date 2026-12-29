@@ -213,9 +213,35 @@ class LiveFeeds:
         bar = next((b for b in bars if b["t"] == ts), bars[0] if bars else None)
         return bar["c"] if bar else None
 
-    async def open_markets(self) -> list[dict]:
+    async def coin_trades(self, coin: str, limit: int = 200) -> list[dict]:
+        """Latest Coinbase trades for a coin, oldest first (for the second-by-second candles)."""
+        from .bars import parse_coinbase_trades
+        r = await self.http.get(f"https://api.exchange.coinbase.com/products/{config.COINS[coin]['coinbase']}/trades",
+                                params={"limit": limit})
+        r.raise_for_status()
+        return parse_coinbase_trades(r.json())
+
+    async def coin_candles(self, coin: str, tf: int, n: int = 300) -> list[dict]:
+        """Candles for any coin, 1 minute to 1 day, oldest first."""
+        from .bars import roll
+        y, now = config.COINS[coin], time.time()
+        if not y.get("coinbase"):                       # these sources only serve 1-minute candles
+            _, ones = await prices.candles_range(self.http, now - min(n * tf, 86400), now, y["candles"])
+            return roll(ones, tf)[-n:]
+        gran = 3600 if tf == 14400 else tf              # Coinbase has no 4-hour candle: join four 1-hour ones
+        rows: dict[float, list] = {}
+        for page in range(4 if tf == 14400 else 1):
+            end = now - page * 300 * gran
+            r = await self.http.get(f"https://api.exchange.coinbase.com/products/{y['coinbase']}/candles",
+                                    params={"granularity": gran, "start": prices._iso(end - 299 * gran), "end": prices._iso(end)})
+            r.raise_for_status()
+            rows.update({row[0]: row for row in r.json()})
+        return roll([{"t": float(t), "l": float(lo), "h": float(hi), "o": float(o), "c": float(c), "v": float(v)}
+                     for t, lo, hi, o, c, v in (rows[k] for k in sorted(rows))], tf)[-n:]
+
+    async def open_markets(self, series: str | None = None) -> list[dict]:
         r = await self.http.get(f"{config.KALSHI_API}/markets",
-                                params={"series_ticker": config.SERIES, "status": "open",
+                                params={"series_ticker": series or config.SERIES, "status": "open",
                                         "limit": 20})
         r.raise_for_status()
         return [market_view(m) for m in r.json().get("markets", [])]
@@ -241,6 +267,54 @@ class SimFeeds:
         self.sigma = 9e-5
         self.hist: list[tuple[float, float]] = []
         self.results: dict[str, str] = {}
+        self.http = None
+        self._others: dict[str, "SimFeeds"] = {}
+
+    def _coin(self, coin: str) -> "SimFeeds":
+        """A separate fake market for each other coin."""
+        if coin == config.COIN:
+            return self
+        if coin not in self._others:
+            o = self._others[coin] = SimFeeds()
+            o.px = {"btc": 92_000.0, "eth": 3_200.0, "sol": 140.0, "xrp": 2.1, "doge": 0.15, "bnb": 640.0,
+                    "hype": 38.0}.get(coin, 100.0)
+        o = self._others[coin]
+        o._step()
+        return o
+
+    def coin_price(self, coin: str) -> float:
+        return self._coin(coin).px
+
+    async def coin_trades(self, coin: str, limit: int = 200) -> list[dict]:
+        o, now = self._coin(coin), time.time()
+        if not hasattr(o, "_tr"):                       # a few minutes of made-up trades to start from
+            p, o._tr, o._tid = o.px, [], 10_000
+            for i in range(1500):
+                p *= math.exp(random.gauss(0, o.sigma * 1.1))
+                o._tr.append({"id": o._tid - i, "ts": now - i * 0.7, "price": p, "size": random.uniform(.001, .4)})
+            o._tr.reverse()
+        for _ in range(random.randint(1, 6)):
+            o._tid += 1
+            o._tr.append({"id": o._tid, "ts": now - random.random(), "price": o.px * (1 + random.gauss(0, 1.5e-5)),
+                          "size": random.uniform(.001, .4)})
+        o._tr = o._tr[-3000:]
+        return o._tr[-limit:]
+
+    async def coin_candles(self, coin: str, tf: int, n: int = 300) -> list[dict]:
+        o = self._coin(coin)
+        if tf <= 900:
+            return (await o.candles(tf, n))[-n:]
+        if not hasattr(o, "_big"):
+            o._big = {}
+        if tf not in o._big:
+            p, rows, end = o.px, [], int(time.time() // tf * tf)
+            for i in range(n):
+                q = p * math.exp(random.gauss(0, o.sigma * math.sqrt(tf)))
+                rows.append({"t": end - i * tf, "o": q, "c": p, "h": max(p, q) * 1.002, "l": min(p, q) * .998,
+                             "v": random.uniform(50, 400)})
+                p = q
+            o._big[tf] = rows[::-1]
+        return o._big[tf][-n:]
 
     async def close(self) -> None:
         pass
@@ -302,7 +376,8 @@ class SimFeeds:
         return statistics.fmean(before) if before else None
 
     async def orderbook(self, ticker: str, auth=None, depth: int = 10) -> dict:
-        m = (await self.open_markets())[0]
+        coin = ticker.split("-")[0].lower()
+        m = (await (self._coin(coin) if coin in config.COINS and coin != config.COIN else self).open_markets())[0]
         yb, nb = m["yes_bid"], m["no_bid"]
         lad = lambda best: [[round(best - 0.01 * i, 2), float(random.randint(20, 900))]  # noqa: E731
                             for i in range(depth) if best - 0.01 * i > 0]
@@ -327,14 +402,18 @@ class SimFeeds:
         d = datetime.fromtimestamp(close_ts, timezone.utc)
         return f"SIM-{d:%y%b%d%H%M}".upper()
 
-    async def open_markets(self) -> list[dict]:
+    async def open_markets(self, series: str | None = None) -> list[dict]:
+        coin = next((c for c, y in config.COINS.items() if y["series"] == series), None)
+        if coin and self._coin(coin) is not self:
+            return [{**m, "ticker": f"{coin.upper()}-{m['ticker']}"} for m in await self._coin(coin).open_markets()]
         now = time.time()
         close_ts = (now // 900 + 1) * 900
         open_ts = close_ts - 900
         from .model import fair_prob_yes  # local import to avoid a cycle
         strike = getattr(self, "_strike", {}).get(close_ts)
         if strike is None:
-            self._strike = {close_ts: self.px}
+            # keep the last few rounds, so they can settle after the next one starts
+            self._strike = dict([*getattr(self, "_strike", {}).items(), (close_ts, self.px)][-8:])
             strike = self.px
         p = fair_prob_yes(self.px, strike, self.sigma, close_ts - now)
         mid = min(max(p + random.gauss(0, 0.04), 0.02), 0.98)

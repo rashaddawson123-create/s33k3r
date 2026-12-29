@@ -91,7 +91,7 @@ def test_grade_a_by_edge_ignores_agreement_bonus():
     a call that is only grade A because other signals agreed must not count."""
     db = sqlite3.connect(":memory:"); db.row_factory = sqlite3.Row
     cl = CallLog(db)
-    tick = {"yes_ask": 0.50, "no_ask": 0.50, "p_fair": 0.6, "no_ask_size": 0, "secs_left": 800, "btc": 90000}
+    tick = {"yes_ask": 0.50, "no_ask": 0.50, "p_fair": 0.6, "no_ask_size": 0, "secs_left": 800, "btc": 90000, "rules_sig": "b1-x"}
     cl.add("T1", 1000, "YES", {**tick, "edge_yes": 0.07, "edge_no": -0.1, "agree": 0}, strategy="early_blend")  # A by edge
     cl.add("T2", 1000, "YES", {**tick, "edge_yes": 0.05, "edge_no": -0.1, "agree": 4}, strategy="early_blend")  # B by edge, A only via agree
     cl.settle("T1", "yes"); cl.settle("T2", "no")

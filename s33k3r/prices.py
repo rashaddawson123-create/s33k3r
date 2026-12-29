@@ -138,9 +138,9 @@ def _kraken(j):
     return next(iter(j["result"].values()))["c"][0]
 
 
-def spot_sources() -> dict:
-    """name -> (method, url, json_body, picker) for the current coin."""
-    y, out = config.SYMBOLS, {}
+def spot_sources(symbols: dict | None = None) -> dict:
+    """name -> (method, url, json_body, picker) for the current coin, or for `symbols`."""
+    y, out = symbols or config.SYMBOLS, {}
     if y.get("coinbase"):
         out["coinbase"] = ("GET", f"https://api.exchange.coinbase.com/products/{y['coinbase']}/ticker", None,
                            lambda j: j["price"])
@@ -164,8 +164,8 @@ def spot_sources() -> dict:
     return out
 
 
-async def spot(http: httpx.AsyncClient) -> dict[str, float]:
-    srcs = spot_sources()
+async def spot(http: httpx.AsyncClient, symbols: dict | None = None, most: int | None = None) -> dict[str, float]:
+    srcs = dict(list(spot_sources(symbols).items())[:most])
 
     async def one(name):
         method, url, body, pick = srcs[name]
