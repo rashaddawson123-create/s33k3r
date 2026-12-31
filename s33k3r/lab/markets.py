@@ -82,7 +82,8 @@ def parse(fund: str, got: dict) -> pd.DataFrame:
     if fund in YEARLY_PAYERS:
         known = {x.year for x in d.index[d["payout"] > 0]} | {int(w[:4]) for f, w in PAYOUTS if f == fund}
         for y in range(2026, d.index[-1].year + 1):
-            if d.index[-1] >= pd.Timestamp(y, 12, 28) and y not in known:
+            # before the first day it could go ex-payout: a price logged without it couldn't be corrected later
+            if d.index[-1] >= pd.Timestamp(y, 12, 15) and y not in known:
                 raise data.BadData(f"{fund}'s December {y} payout isn't known yet; add it to PAYOUTS")
     grow = (d["raw"] + d["payout"]) / d["raw"].shift(1)
     if ((grow - 1).abs() > BIG_MOVE).any():

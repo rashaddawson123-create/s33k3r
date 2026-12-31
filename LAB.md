@@ -66,7 +66,8 @@ These numbers were fixed before any new idea was tried. Don't loosen them becaus
 - Bitcoin and Ethereum trade on US market holidays. When the bot rebalances on one, commodity funds use their last close.
 - Commodity prices come from Yahoo's unofficial feed. Monthly returns for June 2017 to December 2026 matched Alpha Vantage
   within 0.1%, except that Yahoo hadn't listed the December 2026 payouts, so `markets.PAYOUTS` has them.
-  DBE, DBB and DBA need that checked every December; the lab stops from December 28 if a payout isn't known.
+  DBE, DBB and DBA need that checked every December; if a strategy needs them, the lab holds
+  off from December 15 until the payout is known, then fills the missed days in.
 - Only slow, daily strategies in crypto and those four funds plug in today. Kalshi's 15-minute strategy needs its own feed of settled
   results, and shouldn't join unless it passes its own check.
 

@@ -353,6 +353,18 @@ def test_a_payout_yahoo_missed_is_filled_in_and_an_unknown_one_stops_the_lab():
         markets.parse("DBE", yahoo(both, [33.0] * len(both)))
 
 
+def test_a_late_payout_holds_the_lab_off_before_a_wrong_price_can_be_logged(monkeypatch):
+    days = [str(x.date()) for x in pd.bdate_range("2027-12-10", "2027-12-23")]
+    px = [20.0] * 6 + [19.0] * 4                             # goes ex a $1 payout on the 20th
+    logged = markets.parse("DBE", yahoo(days[:3], px[:3]))["close"]   # to the 14th
+    for n in range(4, 11):
+        with pytest.raises(data.BadData, match="December 2027 payout"):
+            markets.parse("DBE", yahoo(days[:n], px[:n]))
+    monkeypatch.setitem(markets.PAYOUTS, ("DBE", "2027-12-20"), 1.0)
+    full = markets.parse("DBE", yahoo(days, px))["close"]
+    assert list(full[:3]) == list(logged) and full.iloc[-1] == pytest.approx(20.0)
+
+
 def test_us_market_holidays():
     want = {2021: ["01-01", "01-18", "02-15", "04-02", "05-31", "07-05", "09-06", "11-25", "12-24"],
             2022: ["01-17", "02-21", "04-15", "05-30", "06-20", "07-04", "09-05", "11-24", "12-26"],
