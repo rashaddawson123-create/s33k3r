@@ -4,6 +4,7 @@ Everything lives in one folder (S33K3R_LAB_DIR, default data/lab):
     registry.json   every idea screened or examined, with its result
     ideas/<id>.py   the frozen code of every examined idea, checked by fingerprint on each use
     ledger.csv      one row per account per trading day; rows are never rewritten
+    holdings.csv    one row per account, day and commodity fund, once a strategy that trades them gets in
 
 An examined idea that gets in keeps its own $1,000 account for good, even while benched, so it can show it has
 recovered. "bot" is the account that counts: it splits its money equally between the strategies in it that day.
@@ -73,6 +74,10 @@ def feeds(reg: dict) -> set[str]:
     return {f for i in reg["ideas"] if i["after"] for f in i.get("needs", [])}
 
 
+def commodity_funds(reg: dict) -> set[str]:
+    return {m for i in reg["ideas"] if i["after"] for m in i.get("markets", [])}
+
+
 def exams_left(reg: dict, now: datetime | None = None) -> int:
     since = (now or _now()) - timedelta(days=365)
     return gate.EXAMS_PER_YEAR - sum(datetime.fromisoformat(i["examined_at"]) > since for i in reg["ideas"])
@@ -109,7 +114,7 @@ def exam(path: Path, d: dict, name: str, plain: str, source: str, source_data_to
     shutil.copyfile(path, folder() / "ideas" / f"{key}.py")
     on = r["passed"] or key == STARTER
     idea = join({"id": key, "name": name, "plain": plain, "source": source, "hash": h,
-                 "source_data_to": source_data_to, "needs": fn.needs,
+                 "source_data_to": source_data_to, "needs": fn.needs, "markets": fn.markets,
                  "examined_at": _now().isoformat(), "exam": r}, str(d["BTC"].index[-1].date()) if on else None)
     _note(reg, r["through"], f"{name} {'joined the bot' if on else 'failed its test, so the bot ignores it'}.")
     reg["ideas"].append(idea)
@@ -123,6 +128,9 @@ def join(idea: dict, after: str | None, expect: tuple[str, str] | None = None) -
                 spells=[[after, None]] if after else [], settings=[[after, 0]] if after else [],
                 challenger=None, reason="", expect=list(expect or (gate.EXAM_FROM, idea["exam"]["through"])))
     return idea
+
+
+HOLDINGS = ["bar", "account", "fund", "share", "price", "logged_at"]   # price: with payouts reinvested
 
 
 def ledger() -> list[dict]:
@@ -143,7 +151,12 @@ def _weights(idea: dict, d: dict) -> pd.DataFrame:
 
 
 def _close(d: dict) -> pd.DataFrame:
-    return pd.DataFrame({a: d[a]["close"] for a in engine.ASSETS})
+    return pd.DataFrame({a: d[a]["close"] for a in d})
+
+
+def _run(d: dict, w: pd.DataFrame) -> np.ndarray:
+    """Balance from 1, for these targets on their own days."""
+    return engine.simulate(_close(d).loc[w.index].to_numpy(), w.to_numpy(), engine.costs(d), engine.fees(d))
 
 
 def _own(idea: dict, d: dict) -> tuple[pd.DataFrame, np.ndarray]:
@@ -151,7 +164,7 @@ def _own(idea: dict, d: dict) -> tuple[pd.DataFrame, np.ndarray]:
     w = w.loc[w.index > pd.Timestamp(idea["after"])]
     if not len(w):
         return w, np.array([])
-    return w, START * engine.simulate(_close(d).loc[w.index].to_numpy(), w.to_numpy())
+    return w, START * _run(d, w)
 
 
 def accounts(reg: dict, d: dict) -> dict[str, tuple[pd.DataFrame, np.ndarray]]:
@@ -172,19 +185,19 @@ def accounts(reg: dict, d: dict) -> dict[str, tuple[pd.DataFrame, np.ndarray]]:
         count += on
     bot = total.div(count.clip(lower=1), axis=0).loc[idx > min(pd.Timestamp(i["after"]) for i in ran)]
     if len(bot):
-        out["bot"] = (bot, START * engine.simulate(_close(d).loc[bot.index].to_numpy(), bot.to_numpy()))
+        out["bot"] = (bot, START * _run(d, bot))
     return out
 
 
 def _self_correct(reg: dict, d: dict) -> list[str]:
     """Bench, bring back, recalibrate and judge, one day at a time for every day not judged yet, so a missed run
     gives the same result as a daily one. Whatever is decided on a day takes effect from the next one."""
-    admitted, notes, close = sum(1 for i in reg["ideas"] if i["after"]), [], _close(d)
+    admitted, notes = sum(1 for i in reg["ideas"] if i["after"]), []
     for i in (x for x in reg["ideas"] if x["after"]):
         fn = frozen(i)
         a, b = i["expect"]
         base = engine.weights(fn, d).loc[a:b]
-        normal = np.diff(np.log(engine.simulate(close.loc[a:b].to_numpy(), base.to_numpy())))
+        normal = np.diff(np.log(_run(d, base)))
         limit = gate.drop_limit(i["exam"]["worst_drop"])
         w, bal = _own(i, d)
         for k in range(len(w)):
@@ -209,11 +222,11 @@ def _self_correct(reg: dict, d: dict) -> list[str]:
                 i["status"], i["reason"] = "running", ""
                 i["spells"].append([bar, None])
                 notes.append(_note(reg, bar, f"Brought back {i['name']}: its results are back in the normal range."))
-            if k > 0 and k % gate.HALF == 0 and len(fn.settings) > 1 and _recalibrate(i, fn, d, close, bar, reg, notes):
+            if k > 0 and k % gate.HALF == 0 and len(fn.settings) > 1 and _recalibrate(i, fn, d, bar, reg, notes):
                 w, bal = _own(i, d)
             if k > 0 and k % gate.YEAR == 0 and i["status"] == "running" and not i["proven"]:
                 own = w.iloc[:k + 1]
-                steady = engine.simulate(close.loc[own.index].to_numpy(), np.tile(own.mean().to_numpy(), (k + 1, 1)))
+                steady = _run(d, own * 0 + own.mean())
                 g = gate.proven_growth(eq, steady, admitted, k // gate.YEAR)
                 if g > 0:
                     i["proven"] = True
@@ -222,10 +235,10 @@ def _self_correct(reg: dict, d: dict) -> list[str]:
     return notes
 
 
-def _recalibrate(i: dict, fn, d: dict, close: pd.DataFrame, bar: str, reg: dict, notes: list) -> bool:
+def _recalibrate(i: dict, fn, d: dict, bar: str, reg: dict, notes: list) -> bool:
     """Settle the running challenge, then pick the next challenger from history up to today."""
     now, swapped = i["settings"][-1][1], False
-    run = lambda k, a, b: engine.simulate(close.loc[a:b].to_numpy(), engine.weights(fn, d, k).loc[a:b].to_numpy())  # noqa: E731
+    run = lambda k, a, b: _run(d, engine.weights(fn, d, k).loc[a:b])  # noqa: E731
     if i["challenger"]:
         new, since = i["challenger"]
         if gate.clearly_better(run(new, since, bar), run(now, since, bar)):
@@ -249,13 +262,26 @@ def _say(fn, k: int) -> str:
     return ", ".join(f"{a} {b}" for a, b in fn.settings[k].items())
 
 
+def _append(name: str, fields: list[str], rows: list[dict]) -> None:
+    if not rows:
+        return
+    folder().mkdir(parents=True, exist_ok=True)
+    fresh = not (folder() / name).exists()
+    with (folder() / name).open("a", newline="") as f:
+        out = csv.DictWriter(f, fields)
+        if fresh:
+            out.writeheader()
+        out.writerows(rows)
+
+
 def update(d: dict) -> dict:
     """Judge and log every finished day that isn't in the ledger yet. A missed run loses nothing: the rules are
     frozen, so the missing days are filled in from their real closing prices, marked with when they were logged."""
     reg, have = read(), {(r["bar"], r["account"]): r for r in ledger()}
     notes = _self_correct(reg, d)
     now, new = _now().isoformat(timespec="seconds"), []
-    for name, (w, bal) in accounts(reg, d).items():
+    acc = accounts(reg, d)
+    for name, (w, bal) in acc.items():
         for k, bar in enumerate(w.index):
             key = (str(bar.date()), name)
             if key in have:
@@ -267,14 +293,10 @@ def update(d: dict) -> dict:
                         "eth": round(w["ETH"].iloc[k], 4), "price_btc": d["BTC"]["close"].loc[bar],
                         "price_eth": d["ETH"]["close"].loc[bar], "balance": f"{bal[k]:.4f}", "logged_at": now})
     new.sort(key=lambda r: (r["bar"], r["account"]))
-    if new:
-        folder().mkdir(parents=True, exist_ok=True)
-        fresh = not (folder() / "ledger.csv").exists()
-        with (folder() / "ledger.csv").open("a", newline="") as f:
-            out = csv.DictWriter(f, FIELDS)
-            if fresh:
-                out.writeheader()
-            out.writerows(new)
+    funds = [{"bar": r["bar"], "account": r["account"], "fund": f, "share": round(acc[r["account"]][0].at[r["bar"], f], 4),
+              "price": round(d[f]["close"].at[r["bar"]], 4), "logged_at": now} for r in new for f in d if f not in engine.CORE]
+    _append("holdings.csv", HOLDINGS, funds)
+    _append("ledger.csv", FIELDS, new)
     reg["fault"] = None
     write(reg)
     return {"added": new, "changed": notes}

@@ -116,8 +116,8 @@ def check(d: dict[str, pd.DataFrame], now: pd.Timestamp, since: str, second: dic
     missing = pd.bdate_range(since, want).difference(bars)
     if len(missing):
         raise BadData(f"no price for {missing[0].date()}")
-    for a, x in d.items():
-        c = x["close"].loc[since:]
+    for a in SYMBOLS:
+        c = d[a]["close"].loc[since:]
         if not (c > 0).all():
             raise BadData(f"{a} has a price of zero or less")
         if a not in second:

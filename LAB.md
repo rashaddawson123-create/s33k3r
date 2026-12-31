@@ -25,6 +25,9 @@ before any test and frozen with the code. (Required since 2026-12-29, at Rashad'
 An idea that needs more than prices lists the feed in `NEEDS`, such as `["premium"]` (what Bitcoin futures traders pay over
 spot). The feed must be in `data.FEEDS` and merged before the idea's exam, and a feed with any gap can't be used.
 
+An idea can also trade commodity funds by listing them in `MARKETS`: GLD (gold), DBE (energy), DBB (industrial metals) and DBA
+(farm goods). Each has its own cost, payouts are counted, and nothing trades on a US market holiday.
+
 1. **Screen** on June 2018 to December 2021: it must make money, with at most a 20% chance of luck.
 2. **Exam** on January 2022 onward, once per idea, at most 20 a year. It must make money (also one day late, and at
    triple cost), with at most a 1% chance of luck, a worst drop within 35%, and results less than 0.8 correlated with
@@ -60,8 +63,11 @@ These numbers were fixed before any new idea was tried. Don't loosen them becaus
 
 - Trades at the weekday 21:00 UTC price, 0.03% cost per dollar traded and 0.25% a year, like a low-cost Bitcoin fund.
   Coinbase or Kraken fees would eat most of the trend strategy's gain.
-- US market holidays are treated as trading days.
-- Only slow, daily BTC and ETH strategies plug in today. Kalshi's 15-minute strategy needs its own feed of settled
+- Bitcoin and Ethereum trade on US market holidays. When the bot rebalances on one, commodity funds use their last close.
+- Commodity prices come from Yahoo's unofficial feed. Monthly returns for June 2017 to December 2026 matched Alpha Vantage
+  within 0.1%, except that Yahoo hadn't listed the December 2026 payouts, so `markets.PAYOUTS` has them.
+  DBE, DBB and DBA need that checked every December; the lab stops from December 28 if a payout isn't known.
+- Only slow, daily strategies in crypto and those four funds plug in today. Kalshi's 15-minute strategy needs its own feed of settled
   results, and shouldn't join unless it passes its own check.
 
 ## The daily run

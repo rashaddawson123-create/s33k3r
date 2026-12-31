@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 pd = pytest.importorskip("pandas")   # only the lab needs it: requirements-lab.txt
-from s33k3r.lab import data, engine, gate, page, store  # noqa: E402
+from s33k3r.lab import data, engine, gate, markets, page, store  # noqa: E402
 
 IDEAS = Path(engine.__file__).parent / "ideas"
 
@@ -13,7 +13,7 @@ def bars(n=2200, seed=0, drift=0.0003):
     idx = pd.bdate_range("2018-01-01", periods=n)
     rng = np.random.default_rng(seed)
     out = {}
-    for a in engine.ASSETS:
+    for a in engine.CORE:
         c = 100 * np.exp(np.cumsum(rng.normal(drift, 0.03, n)))
         out[a] = pd.DataFrame({"open": c, "high": c * 1.01, "low": c * .99, "close": c, "volume": 1.0}, idx)
     return out
@@ -55,7 +55,7 @@ def test_simulate_by_hand():
 
 def test_many_runs_match_one_at_a_time():
     d = bars(300)
-    close = np.column_stack([d[a]["close"] for a in engine.ASSETS])
+    close = np.column_stack([d[a]["close"] for a in engine.CORE])
     t = np.random.default_rng(1).choice([0, .25, .5], (300, 7, 2))
     many = engine.simulate(close, t)
     for k in range(7):
@@ -326,3 +326,88 @@ def test_a_feed_with_a_gap_is_refused(monkeypatch):
     x.iloc[50] = np.nan
     with pytest.raises(data.BadData, match="premium feed is missing"):
         data.add_feeds(d, ["premium"], None)
+
+
+def yahoo(days, closes, payouts=()):
+    at = lambda x: int(pd.Timestamp(f"{x} 09:30", tz="America/New_York").timestamp())  # noqa: E731
+    return {"chart": {"result": [{"timestamp": [at(x) for x in days], "indicators": {"quote": [{"close": list(closes)}]},
+                                  "events": {"dividends": {str(k): {"date": at(k), "amount": v} for k, v in payouts}}}]}}
+
+
+def test_payouts_are_reinvested_and_never_rewrite_older_prices():
+    days = ["2023-12-14", "2023-12-15", "2023-12-18", "2023-12-19"]
+    d = markets.parse("DBE", yahoo(days, [20, 21, 20, 22], [("2023-12-18", 1.0)]))
+    assert list(d["close"]) == pytest.approx([20, 21, 21, 21 * 22 / 20])
+    before = markets.parse("DBE", yahoo(days[:2], [20, 21]))
+    assert list(before["close"]) == list(d["close"][:2])
+
+
+def test_a_payout_yahoo_missed_is_filled_in_and_an_unknown_one_stops_the_lab():
+    days = ["2026-12-18", "2026-12-21", "2026-12-28"]
+    d = markets.parse("DBE", yahoo(days, [33.49, 32.83, 32.29]))
+    assert d.loc["2026-12-21", "payout"] == 0.943
+    twice = markets.parse("DBE", yahoo(days, [33.49, 32.83, 32.29], [("2026-12-21", 0.94)]))
+    assert twice["payout"].sum() == 0.943                   # not counted twice once Yahoo lists it
+    both = [str(x.date()) for x in pd.bdate_range("2026-12-18", "2027-12-28") if x not in markets.holidays(x.year)]
+    with pytest.raises(data.BadData, match="December 2027 payout"):
+        markets.parse("DBE", yahoo(both, [33.0] * len(both)))
+
+
+def test_us_market_holidays():
+    want = {2021: ["01-01", "01-18", "02-15", "04-02", "05-31", "07-05", "09-06", "11-25", "12-24"],
+            2022: ["01-17", "02-21", "04-15", "05-30", "06-20", "07-04", "09-05", "11-24", "12-26"],
+            2027: ["01-01", "01-18", "02-15", "03-26", "05-31", "06-18", "07-05", "09-06", "11-25", "12-24"]}
+    for y, days in want.items():
+        assert sorted(str(x.date())[5:] for x in markets.holidays(y)) == days
+
+
+def test_holidays_carry_the_price_and_other_gaps_stop_the_lab():
+    idx = pd.bdate_range("2027-01-14", "2027-01-20")
+    open_days = [x for x in idx if x != pd.Timestamp("2027-01-18")]
+    p = pd.DataFrame({"raw": [10., 11, 12, 13], "payout": 0.0, "close": [10., 11, 12, 13]}, open_days)
+    b = markets.bars("GLD", p, idx)
+    assert list(b["traded"]) == [True, True, False, True, True] and b["close"].iloc[2] == 11
+    with pytest.raises(data.BadData, match="2027-01-19"):
+        markets.bars("GLD", p.drop(pd.Timestamp("2027-01-19")), idx)
+
+
+def fund_bars(d, seed=9):
+    idx = d["BTC"].index
+    c = 50 * np.exp(np.cumsum(np.random.default_rng(seed).normal(.0005, .01, len(idx))))
+    traded = np.array([x not in markets.holidays(x.year) for x in idx])
+    c = pd.Series(c, idx).where(traded).ffill().bfill()
+    return pd.DataFrame({"close": c, "raw": c, "payout": 0.0, "year_return": c / c.shift(252) - 1, "traded": traded})
+
+
+def test_no_trading_on_a_holiday_and_each_market_pays_its_own_costs():
+    d = {**bars(400), "DBE": fund_bars(bars(400))}
+    shut = d["DBE"].index[~d["DBE"]["traded"]][3]
+    with pytest.raises(engine.IdeaError, match="shut"):
+        engine.weights(lambda x: pd.DataFrame({"DBE": (x["DBE"].index >= shut) * 1.0}, x["DBE"].index), d)
+    flat = np.ones((2, 3))
+    eq = engine.simulate(flat, np.array([[.5, 0, .5], [.5, 0, .5]]), engine.costs(d), engine.fees(d))
+    assert eq[0] == pytest.approx(1 - .5 * .0003 - .5 * .0012)
+    assert eq[1] == pytest.approx(eq[0] * (1 - .5 * engine.FEE))     # only BTC's yearly fee
+
+
+def test_a_commodity_strategy_shares_the_bot_and_logs_its_funds(lab):
+    d = bars(800)
+    d["GLD"] = fund_bars(d)
+    (store.folder() / "ideas").mkdir(parents=True)
+    f = store.folder() / "ideas" / "gold.py"
+    f.write_text("import pandas as pd\nMARKETS = ['GLD']\ndef weights(d):\n"
+                 "    return pd.DataFrame({'GLD': 0.5}, d['GLD'].index)\n")
+    admit(d, 599)
+    reg = store.read()
+    when = str(d["BTC"].index[599].date())
+    reg["ideas"].append(store.join({"id": "gold", "name": "gold", "hash": engine.file_hash(f), "markets": ["GLD"],
+                                    "exam": {"worst_drop": -.25}}, when, ("2018-06-01", when)))
+    store.write(reg)
+    assert store.commodity_funds(reg) == {"GLD"}
+    for n in (610, 620):
+        store.update(head(d, n))
+    with (store.folder() / "holdings.csv").open() as h:
+        rows = list(store.csv.DictReader(h))
+    assert len(rows) == 3 * 20 and {r["share"] for r in rows if r["account"] == "gold"} == {"0.5"}
+    assert {r["share"] for r in rows if r["account"] == "bot"} == {"0.25"}
+    assert len(store.ledger()) == 60

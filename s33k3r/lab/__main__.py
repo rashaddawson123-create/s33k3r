@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import data, engine, page, store
+from . import data, engine, markets, page, store
 
 
 def _now() -> pd.Timestamp:
@@ -23,9 +23,11 @@ def _now() -> pd.Timestamp:
 
 
 def _load(*ideas: Path) -> dict:
-    """Prices, plus the extra feeds that the running strategies and these files need."""
-    names = store.feeds(store.read()).union(*(engine.load_idea(f).needs for f in ideas))
-    return data.add_feeds(data.load(), names, _now())
+    """Prices, plus the extra feeds and commodity funds that the running strategies and these files need."""
+    reg, fns = store.read(), [engine.load_idea(f) for f in ideas]
+    d = data.add_feeds(data.load(), store.feeds(reg).union(*(f.needs for f in fns)), _now())
+    funds = store.commodity_funds(reg).union(*(f.markets for f in fns))
+    return markets.add(d, funds) if funds else d
 
 
 def _update() -> dict:

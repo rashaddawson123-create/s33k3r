@@ -4,8 +4,6 @@ from __future__ import annotations
 import html
 import json
 
-import numpy as np
-
 from . import engine, gate, store
 
 TEMPLATE = """<!DOCTYPE html>
@@ -59,8 +57,8 @@ def _pct(x: float) -> str:
 def _exam_lines(idea: dict, d: dict) -> tuple[list, list, list]:
     close = store._close(d).loc[gate.EXAM_FROM:idea["exam"]["through"]]
     w = engine.weights(store.frozen(idea), d).loc[close.index]
-    mine = store.START * engine.simulate(close.to_numpy(), w.to_numpy())
-    hold = store.START * engine.simulate(close.to_numpy(), np.tile([1.0, 0.0], (len(close), 1)))
+    mine = store.START * store._run(d, w)
+    hold = store.START * store._run(d, w * 0 + [float(a == "BTC") for a in w])
     return [f"{x:%b %Y}" for x in close.index[::5]], mine[::5].round(1).tolist(), hold[::5].round(1).tolist()
 
 
@@ -69,7 +67,7 @@ def build(d: dict) -> str:
     bot = [r for r in rows if r["account"] == "bot"]
     inside = store.running(reg)
     bal = float(bot[-1]["balance"]) if bot else store.START
-    held = float(bot[-1]["btc"]) + float(bot[-1]["eth"]) if bot else 0.0
+    held = float(store.accounts(reg, d)["bot"][0].iloc[-1].sum()) if bot else 0.0
     if bot:
         title = f"S33K3R has ${bal:,.2f} of pretend money, from $1,000"
     else:
