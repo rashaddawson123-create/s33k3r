@@ -321,7 +321,7 @@ def test_a_feed_with_a_gap_is_refused(monkeypatch):
     d = bars(100)
     x = pd.Series(0.001, d["BTC"].index)
     x.iloc[:20] = np.nan                    # before the feed began: fine
-    monkeypatch.setitem(data.FEEDS, "premium", ("BTC", lambda now: x))
+    monkeypatch.setitem(data.FEEDS, "premium", lambda now, index: x)
     assert "premium" in data.add_feeds(d, ["premium"], None)["BTC"]
     x.iloc[50] = np.nan
     with pytest.raises(data.BadData, match="premium feed is missing"):
@@ -476,3 +476,28 @@ def test_race_judges_on_check_days_only(lab, monkeypatch):
     at = race.update(head(d, 727))["notes"]                   # 126 days after the first
     assert any("126 trading days" in x for x in at)
     assert "Side-by-side test" in page._race()
+
+
+def test_race_keeps_the_signal_it_acted_on(lab, monkeypatch):
+    d = bars(800)
+    monkeypatch.setattr(race, "START_DAY", str(d["BTC"].index[600].date()))
+    f = lab / "bondy.py"
+    f.write_text("import pandas as pd\nNEEDS = ['bonds_year_return']\ndef weights(d):\n"
+                 "    b = d['BTC']\n    return pd.DataFrame({'BTC': (b['bonds_year_return'] > 0) * 1.0}, b.index)\n")
+    seen = {**d, "BTC": d["BTC"].assign(bonds_year_return=-0.001)}
+    race.enter(f, "Bondy", "p", head(seen, 590))
+    race.update(head(seen, 610))
+    fixed = {**d, "BTC": d["BTC"].assign(bonds_year_return=0.002)}   # the late payout turns up
+    race.update(head(fixed, 615))                                      # doesn't jam
+    held = [x["shares"] for x in race.rows() if x["entrant"] == "bondy"]
+    assert held == ["{}"] * 10 + ['{"BTC": 1.0}'] * 5
+
+
+def test_comparison_lines_are_not_judged(lab, monkeypatch):
+    d = bars(800)
+    monkeypatch.setattr(race, "START_DAY", str(d["BTC"].index[600].date()))
+    racers(lab, head(d, 590))
+    race.enter(IDEAS / "breakout.py", "Line", "p", head(d, 590), compare=True)
+    assert [e["id"] for e in race.judged(race.read())] == ["trend", "steady"]
+    assert not any("Line" in x for x in race.update(head(d, 740))["notes"])
+    assert {x["status"] for x in race.standings() if x["id"] in ("breakout", race.HOLD)} == {"comparison"}

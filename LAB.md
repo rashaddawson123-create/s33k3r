@@ -23,7 +23,7 @@ The file must also say, in `LOSING_SIDE`, who is on the other side of its trades
 before any test and frozen with the code. (Required since 2026-12-29, at Rashad's request. The first four ideas came before.)
 
 An idea that needs more than prices lists the feed in `NEEDS`, such as `["premium"]` (what Bitcoin futures traders pay over
-spot). The feed must be in `data.FEEDS` and merged before the idea's exam, and a feed with any gap can't be used.
+spot) or `["bonds_year_return"]` (US Treasury bonds, never traded). The feed must be in `data.FEEDS` and merged before the idea's exam, and a feed with any gap can't be used.
 
 An idea can also trade commodity funds by listing them in `MARKETS`: GLD (gold), DBE (energy), DBB (industrial metals) and DBA
 (farm goods). Each has its own cost, payouts are counted, and nothing trades on a US market holiday.
@@ -58,11 +58,12 @@ These numbers were fixed before any new idea was tried. Don't loosen them becaus
 ## Side-by-side test
 
 Up to five strategies on the same live prices from the close on Monday 2027-01-11, each with its own pretend $1,000, with
-holding Bitcoin beside them for comparison. It's separate from the bot: being in it isn't passing the exam, and passing it
+holding Bitcoin, and a monthly gold and Bitcoin balance, beside them for comparison. Comparison lines are never judged. It's separate from the bot: being in it isn't passing the exam, and passing it
 doesn't put a strategy in the bot. Records are in `race/` in the lab's folder.
 
 - Entrants are named before the start, whatever their past-price results, and can't be added, removed or edited after it.
   They run on fixed settings at the lab's normal costs.
+- A signal from another source, such as bond returns, is used as it stood on its day, even if the source corrects it later.
 - Checks come every 126 trading days (about July 2027, then every six months).
 - **Pass:** it grew and beat always holding its own average amount, both by more than luck explains, and never fell more than
   35% from its high. The 2.5% error allowance is shared between all entrants and all checks.

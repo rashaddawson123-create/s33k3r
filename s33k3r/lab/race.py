@@ -66,19 +66,24 @@ def _past(h: str) -> dict | None:
     return None
 
 
-def enter(path: Path, name: str, plain: str, d: dict) -> dict:
+def judged(r: dict) -> list[dict]:
+    return [e for e in r["entrants"] if e["status"] != "comparison"]
+
+
+def enter(path: Path, name: str, plain: str, d: dict, compare: bool = False) -> dict:
+    """compare: a line to compare with, like holding Bitcoin. It's never judged, so it takes no share of the allowance."""
     r, fn, key = read(), engine.load_idea(path), Path(path).stem
     if str(d["BTC"].index[-1].date()) >= r["start"]:
         raise store.LabError("the side-by-side test has started, so nobody can join")
     if any(e["id"] == key for e in r["entrants"]):
         raise store.LabError(f"{key} is already in")
-    if len(r["entrants"]) >= MAX_ENTRANTS:
+    if not compare and len(judged(r)) >= MAX_ENTRANTS:
         raise store.LabError(f"all {MAX_ENTRANTS} places are taken")
     engine.check_no_lookahead(fn, d)
     _dir().mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, _dir() / f"{key}.py")
     e = {"id": key, "name": name, "plain": plain, "hash": engine.file_hash(path), "needs": fn.needs,
-         "markets": fn.markets, "status": "running", "checked": 0}
+         "markets": fn.markets, "status": "comparison" if compare else "running", "checked": 0}
     r["entrants"].append(e)
     write(r)
     return e
@@ -106,8 +111,8 @@ def accounts(r: dict, d: dict) -> dict[str, tuple[pd.DataFrame, np.ndarray]]:
 
 
 def _judge(r: dict, d: dict, acc: dict) -> list[str]:
-    notes, n = [], len(r["entrants"])
-    for e in r["entrants"]:
+    notes, n = [], len(judged(r))
+    for e in judged(r):
         w, eq = acc[e["id"]]
         for k in range(e["checked"], len(eq)):
             bar = str(w.index[k].date())
@@ -129,10 +134,29 @@ def _judge(r: dict, d: dict, acc: dict) -> list[str]:
     return notes
 
 
+def _as_first_seen(r: dict, d: dict) -> tuple[dict, list[dict]]:
+    """Use each signal as it stood when its day was logged. A source that corrects itself later (a bond payout listed
+    late, say) then can't rewrite a decision already made. Returns the prices, and the signal rows to add to the log."""
+    p, seen = _dir() / "signals.csv", {}
+    if p.exists():
+        with p.open(newline="") as f:
+            seen = {(x["bar"], x["signal"]): float(x["value"]) for x in csv.DictReader(f)}
+    b, new = d["BTC"].copy(), []
+    for name in sorted(feeds(r)[0]):
+        for bar in b.index[b.index >= pd.Timestamp(r["start"])]:
+            key = (str(bar.date()), name)
+            if key in seen:
+                b.loc[bar, name] = seen[key]
+            else:
+                new.append({"bar": key[0], "signal": name, "value": repr(float(b.loc[bar, name]))})
+    return {**d, "BTC": b}, new
+
+
 def update(d: dict) -> dict:
     """Log every finished day since the start that isn't logged yet, and run any check that has come due."""
-    r, acc = read(), {}
+    r, acc, signals = read(), {}, []
     if r["entrants"]:
+        d, signals = _as_first_seen(r, d)
         acc = accounts(r, d)
     have = {(x["bar"], x["entrant"]): float(x["balance"]) for x in rows()}
     now, new = store._now().isoformat(timespec="seconds"), []
@@ -149,6 +173,7 @@ def update(d: dict) -> dict:
                         "logged_at": now})
     notes = _judge(r, d, acc) if acc else []
     new.sort(key=lambda x: (x["bar"], x["entrant"]))
+    store._append("race/signals.csv", ["bar", "signal", "value"], signals)
     store._append("race/ledger.csv", FIELDS, new)
     if acc:
         write(r)

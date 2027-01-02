@@ -137,10 +137,10 @@ def _race() -> str:
     body = ""
     for x in table:
         p = x["past"]
-        past = ("Not tested yet" if x["id"] != race.HOLD else "") if not p else (
+        past = ("Not tested yet" if x["status"] != "comparison" else "") if not p else (
             f"{'Passed' if p['passed'] else 'Failed'} the {p['test']}: {_pct(p['yearly'])} a year, {p['luck']:.0%} luck")
         body += _row([x["name"], f"${x['balance']:,.2f}" if live else "Not started", _pct(x["worst_drop"]) if live else "",
-                      words[x["status"]] if live or x["id"] == race.HOLD else "Entered", past], heads)
+                      words[x["status"]] if live or x["status"] == "comparison" else "Entered", past], heads)
     when = f"Since {r['start']}." if live else f"Starts at the close on {r['start']}."
     return (f'<section><h2>Side-by-side test</h2><p>{when} Each strategy gets its own pretend $1,000, separate from the bot. '
             "They're checked about every six months. Until then, who's ahead is mostly luck.</p><table><thead><tr>"

@@ -115,6 +115,11 @@ def add(d: dict[str, pd.DataFrame], names) -> dict[str, pd.DataFrame]:
     return {**d, **{f: bars(f, raw(f), d["BTC"].index) for f in FUNDS if f in set(names)}}
 
 
+def bonds_year_return(index: pd.DatetimeIndex) -> pd.Series:
+    """7 to 10 year US Treasury bonds (IEF), payouts included, over the last 252 trading days. A signal, never traded."""
+    return bars("IEF", raw("IEF"), index)["year_return"]
+
+
 def monthly_gap(fund: pd.DataFrame, other: pd.DataFrame) -> pd.Series:
     """How far each month's total return here is from a second source's (columns: close, adjusted close)."""
     mine = fund["close"].groupby(fund.index.to_period("M")).last().pct_change()

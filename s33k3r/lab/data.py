@@ -166,17 +166,22 @@ def premium(now: pd.Timestamp) -> pd.Series:
     return s.resample("1D").mean().rolling(30, min_periods=30).mean().shift(1, freq="D")
 
 
-FEEDS = {"premium": ("BTC", premium)}   # name an idea lists in NEEDS: (coin it's added to, how to get it)
+def _bonds(now: pd.Timestamp, index: pd.DatetimeIndex) -> pd.Series:
+    from . import markets   # markets uses this module
+    return markets.bonds_year_return(index)
+
+
+# name an idea lists in NEEDS, and the column it becomes in d["BTC"]: how to get it
+FEEDS = {"premium": lambda now, index: premium(now).reindex(index), "bonds_year_return": _bonds}
 
 
 def add_feeds(d: dict[str, pd.DataFrame], names, now: pd.Timestamp) -> dict[str, pd.DataFrame]:
     """Add extra columns. Any gap after a feed's first day is bad data, so no exam is spent on a broken feed."""
     for name in sorted(set(names)):
-        coin, get = FEEDS[name]
-        x = get(now).reindex(d[coin].index)
+        x = FEEDS[name](now, d["BTC"].index)
         first = x.first_valid_index()
         if first is None or x.loc[first:].isna().any():
             gap = "all of it" if first is None else str(x.loc[first:].index[x.loc[first:].isna()][0].date())
             raise BadData(f"the {name} feed is missing data ({gap})")
-        d = {**d, coin: d[coin].assign(**{name: x})}
+        d = {**d, "BTC": d["BTC"].assign(**{name: x})}
     return d

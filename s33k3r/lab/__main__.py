@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("file", type=Path)
     j.add_argument("--name", required=True)
     j.add_argument("--plain", required=True)
+    j.add_argument("--compare", action="store_true", help="a line to compare with, not an entrant")
     e = s.add_parser("exam")
     e.add_argument("file", type=Path)
     for x in ("name", "plain", "source", "source-data-to"):
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "race":
             print(json.dumps(_race(), indent=1))
         elif a.cmd == "enter":
-            print(json.dumps(race.enter(a.file, a.name, a.plain, _load(a.file)), indent=1))
+            print(json.dumps(race.enter(a.file, a.name, a.plain, _load(a.file), a.compare), indent=1))
         elif a.cmd == "page":
             a.file.parent.mkdir(parents=True, exist_ok=True)
             a.file.write_text(page.build(_load()))
