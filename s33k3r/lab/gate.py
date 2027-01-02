@@ -33,20 +33,25 @@ SWAP_TAIL = 0.10        # a challenger must be ahead even at the low end of a 90
 
 
 def _cut(d, w, a, b=None):
-    close = pd.DataFrame({k: d[k]["close"] for k in engine.ASSETS}).loc[a:b].to_numpy()
+    close = pd.DataFrame({k: x["close"] for k, x in d.items()}).loc[a:b].to_numpy()
     return close, w.loc[a:b].to_numpy()
 
 
-def _numbers(close, tgt) -> dict:
-    eq = engine.simulate(close, tgt)
-    hold = engine.simulate(close, np.tile([1.0, 0.0], (len(close), 1)))
+def _run(d, close, tgt, times: float = 1.0) -> np.ndarray:
+    return engine.simulate(close, tgt, engine.costs(d, times), engine.fees(d))
+
+
+def _numbers(d, close, tgt) -> dict:
+    eq = _run(d, close, tgt)
+    hold = _run(d, close, np.tile([float(a == "BTC") for a in d], (len(close), 1)))
     return {"yearly": round(engine.yearly(eq), 4), "worst_drop": round(engine.worst_drop(eq), 4),
-            "luck": round(engine.timing_p(close, tgt), 4), "avg_invested": round(float(tgt.sum(1).mean()), 3),
+            "luck": round(engine.timing_p(close, tgt, engine.costs(d), engine.fees(d)), 4),
+            "avg_invested": round(float(tgt.sum(1).mean()), 3),
             "hold_btc_yearly": round(engine.yearly(hold), 4), "hold_btc_worst_drop": round(engine.worst_drop(hold), 4)}
 
 
 def screen(d, w) -> dict:
-    n = _numbers(*_cut(d, w, *SCREEN))
+    n = _numbers(d, *_cut(d, w, *SCREEN))
     n["checks"] = {"made money": n["yearly"] > 0, f"luck at most {SCREEN_P:.0%}": n["luck"] <= SCREEN_P}
     n["passed"] = all(n["checks"].values())
     return n
@@ -55,14 +60,14 @@ def screen(d, w) -> dict:
 def exam(d, w, active: dict[str, pd.DataFrame]) -> dict:
     """active: {name: weights} of the strategies already in the bot."""
     close, tgt = _cut(d, w, EXAM_FROM)
-    n = _numbers(close, tgt)
+    n = _numbers(d, close, tgt)
     late = np.vstack([np.zeros((1, tgt.shape[1])), tgt[:-1]])
-    n["yearly_one_day_late"] = round(engine.yearly(engine.simulate(close, late)), 4)
-    n["yearly_triple_cost"] = round(engine.yearly(engine.simulate(close, tgt, cost=3 * engine.COST)), 4)
-    r = np.diff(np.log(engine.simulate(close, tgt)))
+    n["yearly_one_day_late"] = round(engine.yearly(_run(d, close, late)), 4)
+    n["yearly_triple_cost"] = round(engine.yearly(_run(d, close, tgt, 3)), 4)
+    r = np.diff(np.log(_run(d, close, tgt)))
     sim = {}
     for name, aw in active.items():
-        o = np.diff(np.log(engine.simulate(close, _cut(d, aw, EXAM_FROM)[1])))
+        o = np.diff(np.log(_run(d, close, _cut(d, aw, EXAM_FROM)[1])))
         sim[name] = round(float(np.corrcoef(r, o)[0, 1]), 3) if r.std() > 0 and o.std() > 0 else 0.0
     n["similar_to"] = sim
     n["through"] = str(d["BTC"].index[-1].date())

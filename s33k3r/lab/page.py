@@ -4,9 +4,7 @@ from __future__ import annotations
 import html
 import json
 
-import numpy as np
-
-from . import engine, gate, store
+from . import engine, gate, race, store
 
 TEMPLATE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -35,7 +33,7 @@ a{color:var(--sky)}
 </style></head><body><main>
 <section>__TOP__<svg id="c" role="img" aria-label="__ALT__"></svg><p>__NOTE__</p></section>
 <section><h2>Strategies inside the bot</h2>__STRATS__</section>
-<section><h2>What it did and why</h2><ul>__EVENTS__</ul></section>
+__RACE__<section><h2>What it did and why</h2><ul>__EVENTS__</ul></section>
 <section><h2>Every idea it has tested</h2><p>__RULES__</p><table><thead><tr><th>Idea</th><th>Result</th><th>Yearly, 2022 on</th><th>Worst drop</th><th>Chance it's luck</th></tr></thead><tbody>__IDEAS__</tbody></table></section>
 </main><script>{
 const D=__DATA__,s=document.getElementById('c'),draw=()=>{
@@ -59,8 +57,8 @@ def _pct(x: float) -> str:
 def _exam_lines(idea: dict, d: dict) -> tuple[list, list, list]:
     close = store._close(d).loc[gate.EXAM_FROM:idea["exam"]["through"]]
     w = engine.weights(store.frozen(idea), d).loc[close.index]
-    mine = store.START * engine.simulate(close.to_numpy(), w.to_numpy())
-    hold = store.START * engine.simulate(close.to_numpy(), np.tile([1.0, 0.0], (len(close), 1)))
+    mine = store.START * store._run(d, w)
+    hold = store.START * store._run(d, w * 0 + [float(a == "BTC") for a in w])
     return [f"{x:%b %Y}" for x in close.index[::5]], mine[::5].round(1).tolist(), hold[::5].round(1).tolist()
 
 
@@ -69,7 +67,7 @@ def build(d: dict) -> str:
     bot = [r for r in rows if r["account"] == "bot"]
     inside = store.running(reg)
     bal = float(bot[-1]["balance"]) if bot else store.START
-    held = float(bot[-1]["btc"]) + float(bot[-1]["eth"]) if bot else 0.0
+    held = float(store.accounts(reg, d)["bot"][0].iloc[-1].sum()) if bot else 0.0
     if bot:
         title = f"S33K3R has ${bal:,.2f} of pretend money, from $1,000"
     else:
@@ -123,12 +121,31 @@ def build(d: dict) -> str:
              "them, so their results here look better than they should. Only the paper account is a fresh test.")
     data = json.dumps({"days": since, "lines": lines}).replace("<", "\\u003c")
     out = TEMPLATE
-    for k, v in {"TOP": top, "ALT": e(note), "NOTE": e(note), "STRATS": strats, "EVENTS": events, "RULES": e(rules),
+    for k, v in {"TOP": top, "ALT": e(note), "NOTE": e(note), "STRATS": strats, "RACE": _race(), "EVENTS": events, "RULES": e(rules),
                  "IDEAS": ideas, "DATA": data}.items():
         out = out.replace(f"__{k}__", v)
     return out
 
 
-def _row(cells: list[str]) -> str:
-    heads = ["", "Result", "Yearly", "Worst drop", "Luck"]
+def _race() -> str:
+    table, r = race.standings(), race.read()
+    if not table:
+        return ""
+    live = any(x["id"] == race.HOLD and race.rows() for x in table)
+    words = {"running": "Running", "passed": "Passed", "out": "Out", "comparison": "For comparison"}
+    heads = ["", "Live balance", "Live worst drop", "Status", "On past prices"]
+    body = ""
+    for x in table:
+        p = x["past"]
+        past = ("Not tested yet" if x["status"] != "comparison" else "") if not p else (
+            f"{'Passed' if p['passed'] else 'Failed'} the {p['test']}: {_pct(p['yearly'])} a year, {p['luck']:.0%} luck")
+        body += _row([x["name"], f"${x['balance']:,.2f}" if live else "Not started", _pct(x["worst_drop"]) if live else "",
+                      words[x["status"]] if live or x["status"] == "comparison" else "Entered", past], heads)
+    when = f"Since {r['start']}." if live else f"Starts at the close on {r['start']}."
+    return (f'<section><h2>Side-by-side test</h2><p>{when} Each strategy gets its own pretend $1,000, separate from the bot. '
+            "They're checked about every six months. Until then, who's ahead is mostly luck.</p><table><thead><tr>"
+            f"{''.join(f'<th>{h}</th>' for h in heads)}</tr></thead><tbody>{body}</tbody></table></section>\n")
+
+
+def _row(cells: list[str], heads=("", "Result", "Yearly", "Worst drop", "Luck")) -> str:
     return "<tr>" + "".join(f'<td data-l="{h}">{e(c)}</td>' for h, c in zip(heads, cells)) + "</tr>"

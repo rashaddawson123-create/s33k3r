@@ -5,10 +5,13 @@ high, low and volume cover everything since the previous bar, so Monday's bar in
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -22,6 +25,7 @@ FIRST = 1_502_928_000_000  # 2017-08-17, both coins' first day
 CLOSE_HOUR = 20
 CACHE = Path(tempfile.gettempdir()) / "s33k3r-lab-prices"   # finished pages, so repeat commands are quick
 COINBASE = "https://api.exchange.coinbase.com/products/{}-USD/candles"
+PREMIUM = "https://data.binance.vision/data/futures/um/{}/premiumIndexKlines/BTCUSDT/1h/BTCUSDT-1h-{}.zip"
 RETRIES = 4
 WORKERS = 6             # pages at once, well inside Binance's public limit
 
@@ -112,11 +116,72 @@ def check(d: dict[str, pd.DataFrame], now: pd.Timestamp, since: str, second: dic
     missing = pd.bdate_range(since, want).difference(bars)
     if len(missing):
         raise BadData(f"no price for {missing[0].date()}")
-    for a, x in d.items():
-        c = x["close"].loc[since:]
+    for a in SYMBOLS:
+        c = d[a]["close"].loc[since:]
         if not (c > 0).all():
             raise BadData(f"{a} has a price of zero or less")
         if a not in second:
             raise BadData(f"couldn't double-check the {a} price on Coinbase")
         if abs(second[a] / c.iloc[-1] - 1) > 0.015:
             raise BadData(f"{a} is ${c.iloc[-1]:,.2f} on Binance but ${second[a]:,.2f} on Coinbase")
+
+
+def _premium_file(http: httpx.Client, kind: str, name: str) -> list[tuple[int, float]]:
+    """(hour, close) rows from one of Binance's daily or monthly files; empty if it was never published."""
+    kept = CACHE / f"premium-{kind}-{name}.json"
+    if kept.exists():
+        return json.loads(kept.read_text())
+    for attempt in range(RETRIES):
+        try:
+            r = http.get(PREMIUM.format(kind, name))
+        except httpx.TransportError:
+            r = None
+        if r is not None and r.status_code == 404:
+            return []
+        if r is not None and r.status_code == 200:
+            z = zipfile.ZipFile(io.BytesIO(r.content))
+            rows = [(int(x[0]), float(x[4])) for x in csv.reader(io.TextIOWrapper(z.open(z.namelist()[0]))) if x[0].isdigit()]
+            CACHE.mkdir(parents=True, exist_ok=True)
+            tmp = kept.with_suffix(f".{os.getpid()}")
+            tmp.write_text(json.dumps(rows))
+            os.replace(tmp, kept)
+            return rows
+        time.sleep(2 ** attempt)
+    raise BadData("the futures premium feed isn't answering")
+
+
+def premium(now: pd.Timestamp) -> pd.Series:
+    """What Bitcoin futures traders pay over spot: the 30-day mean of the daily mean, dated to the day after its last
+    day, so a bar only sees days that were over. Missing if any of the 30 days is. Binance's monthly files lack some
+    days that its daily files have, so those are filled in one by one."""
+    months = pd.period_range("2020-01", now, freq="M")
+    with httpx.Client(timeout=30) as http, ThreadPoolExecutor(WORKERS) as pool:
+        rows = [x for part in pool.map(lambda m: _premium_file(http, "monthly", str(m)), months) for x in part]
+        have = {t // 86_400_000 for t, _ in rows}
+        days = [str(x.date()) for x in pd.date_range("2020-01-01", now.normalize() - pd.Timedelta(days=1))
+                if x.value // 86_400_000_000_000 not in have]
+        rows += [x for part in pool.map(lambda x: _premium_file(http, "daily", x), days) for x in part]
+    s = pd.Series([x[1] for x in rows], pd.to_datetime([x[0] for x in rows], unit="ms")).sort_index()
+    s = s[~s.index.duplicated()]
+    return s.resample("1D").mean().rolling(30, min_periods=30).mean().shift(1, freq="D")
+
+
+def _bonds(now: pd.Timestamp, index: pd.DatetimeIndex) -> pd.Series:
+    from . import markets   # markets uses this module
+    return markets.bonds_year_return(index)
+
+
+# name an idea lists in NEEDS, and the column it becomes in d["BTC"]: how to get it
+FEEDS = {"premium": lambda now, index: premium(now).reindex(index), "bonds_year_return": _bonds}
+
+
+def add_feeds(d: dict[str, pd.DataFrame], names, now: pd.Timestamp) -> dict[str, pd.DataFrame]:
+    """Add extra columns. Any gap after a feed's first day is bad data, so no exam is spent on a broken feed."""
+    for name in sorted(set(names)):
+        x = FEEDS[name](now, d["BTC"].index)
+        first = x.first_valid_index()
+        if first is None or x.loc[first:].isna().any():
+            gap = "all of it" if first is None else str(x.loc[first:].index[x.loc[first:].isna()][0].date())
+            raise BadData(f"the {name} feed is missing data ({gap})")
+        d = {**d, "BTC": d["BTC"].assign(**{name: x})}
+    return d
