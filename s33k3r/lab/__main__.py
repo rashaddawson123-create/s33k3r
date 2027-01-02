@@ -3,6 +3,8 @@
     python -m s33k3r.lab status                 # accounts, strategies, exams left
     python -m s33k3r.lab update                 # log every finished trading day not logged yet
     python -m s33k3r.lab page out/index.html    # write the results page
+    python -m s33k3r.lab race                   # side-by-side test: log finished days, show the standings
+    python -m s33k3r.lab enter idea.py --name "..." --plain "..."   # join it, before it starts
     python -m s33k3r.lab screen idea.py         # try an idea on 2018-2021
     python -m s33k3r.lab exam idea.py --name "..." --plain "..." --source "..." --source-data-to 2022-01   # its one try on 2022 onward
 """
@@ -15,7 +17,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import data, engine, markets, page, store
+from . import data, engine, markets, page, race, store
 
 
 def _now() -> pd.Timestamp:
@@ -46,6 +48,16 @@ def _update() -> dict:
         raise
 
 
+def _race() -> dict:
+    """Runs on its own, so a problem with one entrant's prices never stops the bot."""
+    r, now = race.read(), _now()
+    d = data.load()
+    data.check(d, now, str(d["BTC"].index[-5].date()), data.second_source(d["BTC"].index[-1]))
+    feeds, funds = race.feeds(r)
+    d = data.add_feeds(d, feeds, now)
+    return race.update(markets.add(d, funds) if funds else d)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="s33k3r.lab")
     s = p.add_subparsers(dest="cmd", required=True)
@@ -53,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_parser("update")
     s.add_parser("page").add_argument("file", type=Path)
     s.add_parser("screen").add_argument("file", type=Path, nargs="+")
+    s.add_parser("race")
+    j = s.add_parser("enter")
+    j.add_argument("file", type=Path)
+    j.add_argument("--name", required=True)
+    j.add_argument("--plain", required=True)
     e = s.add_parser("exam")
     e.add_argument("file", type=Path)
     for x in ("name", "plain", "source", "source-data-to"):
@@ -69,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
                           for i in reg["ideas"]]}, indent=1))
         elif a.cmd == "update":
             print(json.dumps(_update(), indent=1))
+        elif a.cmd == "race":
+            print(json.dumps(_race(), indent=1))
+        elif a.cmd == "enter":
+            print(json.dumps(race.enter(a.file, a.name, a.plain, _load(a.file)), indent=1))
         elif a.cmd == "page":
             a.file.parent.mkdir(parents=True, exist_ok=True)
             a.file.write_text(page.build(_load()))

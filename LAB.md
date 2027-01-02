@@ -55,6 +55,22 @@ same frozen rules. Ledger rows are never rewritten, and a run stops if a replay 
 
 These numbers were fixed before any new idea was tried. Don't loosen them because of a result.
 
+## Side-by-side test
+
+Up to five strategies on the same live prices from the close on Monday 2027-01-11, each with its own pretend $1,000, with
+holding Bitcoin beside them for comparison. It's separate from the bot: being in it isn't passing the exam, and passing it
+doesn't put a strategy in the bot. Records are in `race/` in the lab's folder.
+
+- Entrants are named before the start, whatever their past-price results, and can't be added, removed or edited after it.
+  They run on fixed settings at the lab's normal costs.
+- Checks come every 126 trading days (about July 2027, then every six months).
+- **Pass:** it grew and beat always holding its own average amount, both by more than luck explains, and never fell more than
+  35% from its high. The 2.5% error allowance is shared between all entrants and all checks.
+- **Out:** it fell more than 35% from its high. It keeps running, so the record is complete.
+
+A clear answer is slow. In made-up results, a strategy about as good as slow trend's past passed within 2.5 years about 1 time
+in 25, and one twice as good about 1 time in 3. A strategy with no skill passed about 1 time in 100.
+
 ## What it assumes
 
 - The exam isn't fully unseen. Ideas published after 2022 had seen part of it (`source_data_to` records how much), and the
@@ -83,6 +99,7 @@ Weekdays after the close, in the cloud. Rashad's laptop isn't involved.
 3. Write it to a scratch file and `screen` it. Settle its settings on the 2018 to 2021 period only. Never compute 2022
    onward results outside `exam`.
 4. Use `exam` only on an idea that passed the screen and has a reason to work. It gets one try.
-5. `page`, then republish the results page.
-6. Tell Rashad only if something changed: an idea joined, was benched, brought back, recalibrated or proven, or the bot
+5. `race`, to log the side-by-side test. If it stops, the bot's own run still counts.
+6. `page`, then republish the results page.
+7. Tell Rashad only if something changed: an idea joined, was benched, brought back, recalibrated or proven, or the bot
    has held off two runs in a row. On Fridays, give a three-line week in review.

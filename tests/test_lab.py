@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 pd = pytest.importorskip("pandas")   # only the lab needs it: requirements-lab.txt
-from s33k3r.lab import data, engine, gate, markets, page, store  # noqa: E402
+from s33k3r.lab import data, engine, gate, markets, page, race, store  # noqa: E402
 
 IDEAS = Path(engine.__file__).parent / "ideas"
 
@@ -423,3 +423,56 @@ def test_a_commodity_strategy_shares_the_bot_and_logs_its_funds(lab):
     assert len(rows) == 3 * 20 and {r["share"] for r in rows if r["account"] == "gold"} == {"0.5"}
     assert {r["share"] for r in rows if r["account"] == "bot"} == {"0.25"}
     assert len(store.ledger()) == 60
+
+
+def racers(lab, d, n=2):
+    f = lab / "steady.py"
+    f.write_text("import pandas as pd\ndef weights(d):\n    return pd.DataFrame({'BTC': 0.5}, d['BTC'].index)\n")
+    race.enter(IDEAS / "trend.py", "Slow trend", "p", d)
+    race.enter(f, "Steady", "p", d)
+    return f
+
+
+def test_race_starts_together_logs_once_and_ignores_missed_runs(lab, monkeypatch):
+    d = bars(800)
+    monkeypatch.setattr(race, "START_DAY", str(d["BTC"].index[600].date()))
+    racers(lab, head(d, 590))
+    assert race.update(head(d, 600))["added"] == 0           # the day before the start
+    for n in range(601, 612):
+        race.update(head(d, n))
+    daily = [(x["bar"], x["entrant"], x["balance"]) for x in race.rows()]
+    assert len(daily) == 11 * 3 and len({x[0] for x in daily[:3]}) == 1
+    monkeypatch.setenv("S33K3R_LAB_DIR", str(lab / "gap"))
+    racers(lab, head(d, 590))
+    race.update(head(d, 611))
+    assert [(x["bar"], x["entrant"], x["balance"]) for x in race.rows()] == daily
+    assert store.ledger() == [] and store.read()["ideas"] == []   # the bot's own records aren't touched
+
+
+def test_race_is_closed_once_it_starts_and_code_is_frozen(lab, monkeypatch):
+    d = bars(800)
+    monkeypatch.setattr(race, "START_DAY", str(d["BTC"].index[600].date()))
+    racers(lab, head(d, 590))
+    with pytest.raises(store.LabError, match="nobody can join"):
+        race.enter(IDEAS / "breakout.py", "b", "p", head(d, 601))
+    p = store.folder() / "race" / "steady.py"
+    p.write_text(p.read_text().replace("0.5", "0.6"))
+    with pytest.raises(store.LabError, match="edited"):
+        race.update(head(d, 605))
+
+
+def test_race_judges_on_check_days_only(lab, monkeypatch):
+    d = bars(900)
+    monkeypatch.setattr(race, "START_DAY", str(d["BTC"].index[600].date()))
+    racers(lab, head(d, 590))
+    c = d["BTC"]["close"].to_numpy().copy()
+    c[700:] *= 0.2                                            # an 80% crash: the half-invested one drops about 40%
+    crash = {**d, "BTC": d["BTC"].assign(close=c)}
+    notes = race.update(head(crash, 720))["notes"]
+    assert notes == [x for x in notes if "out" in x] and any("Steady is out" in x for x in notes)
+    monkeypatch.setenv("S33K3R_LAB_DIR", str(lab / "calm"))
+    racers(lab, head(d, 590))
+    assert race.update(head(d, 726))["notes"] == [] or "out" in str(race.read()["events"])
+    at = race.update(head(d, 727))["notes"]                   # 126 days after the first
+    assert any("126 trading days" in x for x in at)
+    assert "Side-by-side test" in page._race()
